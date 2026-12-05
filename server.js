@@ -163,7 +163,7 @@ io.on('connection', socket => {
         reason: `Player ${player.symbol} wins!`,
         board: r.board
       });
-      delete rooms[code];
+      delete rooms[roomCode];
     } else {
       r.turn = r.turn === 'X' ? 'O' : 'X';
       startTimer(roomCode);
@@ -210,7 +210,7 @@ io.on('connection', socket => {
         reason: 'Match ended in a Draw by agreement!',
         board: r.board
       });
-      delete rooms[code];
+      delete rooms[roomCode];
     } else {
       socket.to(code).emit('drawDeclined');
     }
