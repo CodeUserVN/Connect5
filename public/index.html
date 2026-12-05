@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+
   <div id="pingBar">
     <div class="ping-row">
       <span id="pingLabel1" class="ping-label">Your Ping</span>
@@ -32,12 +33,12 @@
 
   <div id="waitScreen" class="modal-card">
     <div class="spinner"></div>
-    <h3>Waiting for Player 2 to join...</h3>
+    <h3>Waiting for Player 2...</h3>
     <button class="danger-btn" onclick="cancelWait()">Cancel</button>
   </div>
 
   <div id="spectatePrompt" class="modal-card">
-    <h3>Code already used. Spectate game?</h3>
+    <h3>Room full. Spectate?</h3>
     <div class="prompt-btns">
       <button class="accept-btn" onclick="confirmSpectate(true)">Yes</button>
       <button class="danger-btn" onclick="confirmSpectate(false)">No</button>
@@ -62,8 +63,8 @@
         <div id="resignArea">
           <button id="resignBtn" class="danger-btn" onclick="askResign()">Resign</button>
           <div id="resignConfirmBox" style="display: none;">
-            <span class="confirm-text">Are you sure?</span>
-            <button class="danger-btn" onclick="confirmResign()">Yes, Resign</button>
+            <span class="confirm-text">Sure?</span>
+            <button class="danger-btn" onclick="confirmResign()">Yes</button>
             <button onclick="cancelResign()">No</button>
           </div>
         </div>
