@@ -7,97 +7,94 @@ const server = http.createServer(app);
 const io = new Server(server);
 
 const BOARD_SIZE = 20;
-const TURN_TIME_MS = 20000;
+const TURN_TIME = 20000;
 const rooms = {};
 
 app.use(express.static('public'));
 
-function generateUniqueRoomCode() {
+function generateCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   for (let attempt = 0; attempt < 100; attempt++) {
-    let code = '';
-    for (let i = 0; i < 6; i++) {
-      code += chars[Math.floor(Math.random() * chars.length)];
-    }
+    const code = Array.from({ length: 6 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
     if (!rooms[code]) return code;
   }
-  return null;
 }
 
-function clearRoomTimer(room) {
-  if (room && room.timerInterval) {
+function clearTimer(room) {
+  if (room?.timerInterval) {
     clearInterval(room.timerInterval);
     room.timerInterval = null;
   }
 }
 
-function startTurnTimer(roomCode) {
-  const room = rooms[roomCode];
+function startTimer(code) {
+  const room = rooms[code];
   if (!room) return;
 
-  clearRoomTimer(room);
-  room.turnDeadline = Date.now() + TURN_TIME_MS;
-
-  io.to(roomCode).emit('timerUpdate', {
-    remainingMs: TURN_TIME_MS,
-    turn: room.turn
-  });
+  clearTimer(room);
+  room.turnDeadline = Date.now() + TURN_TIME;
+  io.to(code).emit('timerUpdate', { remainingMs: TURN_TIME, turn: room.turn });
 
   room.timerInterval = setInterval(() => {
-    const activeRoom = rooms[roomCode];
-    if (!activeRoom || activeRoom.players.length < 2) {
-      clearRoomTimer(activeRoom);
-      return;
-    }
+    const r = rooms[code];
+    if (!r || r.players.length < 2) return clearTimer(r);
 
-    const remainingMs = Math.max(0, activeRoom.turnDeadline - Date.now());
-
-    if (remainingMs <= 0) {
-      clearRoomTimer(activeRoom);
-      const loser = activeRoom.turn;
+    const remainingMs = Math.max(0, r.turnDeadline - Date.now());
+    if (remainingMs === 0) {
+      clearTimer(r);
+      const loser = r.turn;
       const winner = loser === 'X' ? 'O' : 'X';
-      io.to(roomCode).emit('timerUpdate', { remainingMs: 0, turn: loser });
-      io.to(roomCode).emit('gameOver', {
+      io.to(code).emit('gameOver', {
         winner,
         reason: `Player ${loser} timed out. Player ${winner} wins!`,
-        board: activeRoom.board
+        board: r.board
       });
-      delete rooms[roomCode];
+      delete rooms[code];
     } else {
-      io.to(roomCode).emit('timerUpdate', {
-        remainingMs,
-        turn: activeRoom.turn
-      });
+      io.to(code).emit('timerUpdate', { remainingMs, turn: r.turn });
     }
   }, 200);
 }
 
-io.on('connection', (socket) => {
-  socket.on('joinRoom', (payload) => {
-    let roomCode = typeof payload === 'string' ? payload.trim() : (payload?.roomCode || '').trim();
-    const asSpectator = typeof payload === 'object' ? Boolean(payload?.asSpectator) : false;
+function checkWin(board, r, c, sym) {
+  const directions = [[0, 1], [1, 0], [1, 1], [1, -1]];
+  return directions.some(([dr, dc]) => {
+    let count = 1;
+    for (const step of [1, -1]) {
+      let nr = r + dr * step;
+      let nc = c + dc * step;
+      while (nr >= 0 && nr < BOARD_SIZE && nc >= 0 && nc < BOARD_SIZE && board[nr][nc] === sym) {
+        count++;
+        nr += dr * step;
+        nc += dc * step;
+      }
+    }
+    return count >= 5;
+  });
+}
 
-    if (!roomCode) {
-      roomCode = generateUniqueRoomCode();
-      if (!roomCode) return;
-      socket.emit('roomCodeGenerated', roomCode);
+io.on('connection', socket => {
+  socket.on('joinRoom', payload => {
+    let code = (typeof payload === 'string' ? payload : payload?.roomCode || '').trim();
+    const asSpectator = Boolean(payload?.asSpectator);
+
+    if (!code) {
+      code = generateCode();
+      socket.emit('roomCodeGenerated', code);
     }
 
-    const existingRoom = rooms[roomCode];
-
+    const existingRoom = rooms[code];
     if (existingRoom && existingRoom.players.length >= 2) {
-      const isAlreadyPlayer = existingRoom.players.some(p => p.id === socket.id);
-      const isAlreadySpectator = existingRoom.spectators.includes(socket.id);
-      if (!isAlreadyPlayer && !isAlreadySpectator && !asSpectator) {
-        socket.emit('roomFullPrompt', roomCode);
-        return;
+      const isPlayer = existingRoom.players.some(p => p.id === socket.id);
+      const isSpec = existingRoom.spectators.includes(socket.id);
+      if (!isPlayer && !isSpec && !asSpectator) {
+        return socket.emit('roomFullPrompt', code);
       }
     }
 
-    socket.join(roomCode);
-
-    if (!rooms[roomCode]) {
-      rooms[roomCode] = {
+    socket.join(code);
+    if (!rooms[code]) {
+      rooms[code] = {
         board: Array(BOARD_SIZE).fill(null).map(() => Array(BOARD_SIZE).fill(null)),
         players: [],
         spectators: [],
@@ -107,123 +104,111 @@ io.on('connection', (socket) => {
       };
     }
 
-    const room = rooms[roomCode];
-    const existing = room.players.find(p => p.id === socket.id);
+    const r = rooms[code];
+    const existingPlayer = r.players.find(p => p.id === socket.id);
 
-    if (existing) {
-      socket.emit('playerAssigned', { symbol: existing.symbol, roomCode });
-    } else if (room.players.length < 2) {
-      const tempSymbol = room.players.length === 0 ? 'X' : 'O';
-      room.players.push({ id: socket.id, symbol: tempSymbol, ping: null });
-      socket.emit('playerAssigned', { symbol: tempSymbol, roomCode });
+    if (existingPlayer) {
+      socket.emit('playerAssigned', { symbol: existingPlayer.symbol, roomCode: code });
+    } else if (r.players.length < 2) {
+      const symbol = r.players.length === 0 ? 'X' : 'O';
+      r.players.push({ id: socket.id, symbol, ping: null });
+      socket.emit('playerAssigned', { symbol, roomCode: code });
 
-      if (room.players.length === 2) {
-        const hostGoesFirst = Math.random() < 0.5;
-        room.players[0].symbol = hostGoesFirst ? 'X' : 'O';
-        room.players[1].symbol = hostGoesFirst ? 'O' : 'X';
-
-        room.players.forEach(p => {
-          io.to(p.id).emit('playerAssigned', { symbol: p.symbol, roomCode });
-        });
-
-        startTurnTimer(roomCode);
+      if (r.players.length === 2) {
+        if (Math.random() < 0.5) {
+          [r.players[0].symbol, r.players[1].symbol] = [r.players[1].symbol, r.players[0].symbol];
+        }
+        r.players.forEach(p => io.to(p.id).emit('playerAssigned', { symbol: p.symbol, roomCode: code }));
+        startTimer(code);
       }
-    } else {
-      if (!room.spectators.includes(socket.id)) {
-        room.spectators.push(socket.id);
-      }
-      socket.emit('playerAssigned', { symbol: null, roomCode });
+    } else if (!r.spectators.includes(socket.id)) {
+      r.spectators.push(socket.id);
+      socket.emit('playerAssigned', { symbol: null, roomCode: code });
     }
 
-    io.to(roomCode).emit('gameState', {
-      board: room.board,
-      players: room.players,
-      spectatorCount: room.spectators.length,
-      turn: room.turn,
-      remainingMs: room.turnDeadline ? Math.max(0, room.turnDeadline - Date.now()) : TURN_TIME_MS
+    io.to(code).emit('gameState', {
+      board: r.board,
+      players: r.players,
+      spectatorCount: r.spectators.length,
+      turn: r.turn,
+      remainingMs: r.turnDeadline ? Math.max(0, r.turnDeadline - Date.now()) : TURN_TIME
     });
-    io.to(roomCode).emit('pingUpdate', room.players);
-    io.to(roomCode).emit('spectatorUpdate', room.spectators.length);
+    io.to(code).emit('pingUpdate', r.players);
+    io.to(code).emit('spectatorUpdate', r.spectators.length);
   });
 
-  socket.on('cancelWait', (roomCode) => {
-    const room = rooms[roomCode];
-    if (!room) return;
-    socket.leave(roomCode);
-    if (room.players.length < 2) {
-      clearRoomTimer(room);
-      delete rooms[roomCode];
+  socket.on('cancelWait', code => {
+    const r = rooms[code];
+    if (!r) return;
+    socket.leave(code);
+    if (r.players.length < 2) {
+      clearTimer(r);
+      delete rooms[code];
     }
   });
 
   socket.on('makeMove', ({ roomCode, row, col }) => {
-    const room = rooms[roomCode];
-    if (!room || room.players.length < 2) return;
-    if (row < 0 || row >= BOARD_SIZE || col < 0 || col >= BOARD_SIZE) return;
+    const r = rooms[roomCode];
+    if (!r || r.players.length < 2 || row < 0 || row >= BOARD_SIZE || col < 0 || col >= BOARD_SIZE) return;
 
-    const player = room.players.find(p => p.id === socket.id);
-    if (!player || player.symbol !== room.turn || room.board[row][col]) return;
+    const player = r.players.find(p => p.id === socket.id);
+    if (!player || player.symbol !== r.turn || r.board[row][col]) return;
 
-    room.board[row][col] = player.symbol;
+    r.board[row][col] = player.symbol;
 
-    if (checkWin(room.board, row, col, player.symbol)) {
-      clearRoomTimer(room);
+    if (checkWin(r.board, row, col, player.symbol)) {
+      clearTimer(r);
       io.to(roomCode).emit('gameOver', {
         winner: player.symbol,
         reason: `Player ${player.symbol} wins!`,
-        board: room.board
+        board: r.board
       });
       delete rooms[roomCode];
     } else {
-      room.turn = room.turn === 'X' ? 'O' : 'X';
-      startTurnTimer(roomCode);
+      r.turn = r.turn === 'X' ? 'O' : 'X';
+      startTimer(roomCode);
       io.to(roomCode).emit('gameState', {
-        board: room.board,
-        players: room.players,
-        spectatorCount: room.spectators.length,
-        turn: room.turn,
-        remainingMs: TURN_TIME_MS
+        board: r.board,
+        players: r.players,
+        spectatorCount: r.spectators.length,
+        turn: r.turn,
+        remainingMs: TURN_TIME
       });
     }
   });
 
-  socket.on('resign', (roomCode) => {
-    const room = rooms[roomCode];
-    if (!room || room.players.length < 2) return;
+  socket.on('resign', code => {
+    const r = rooms[code];
+    if (!r || r.players.length < 2) return;
 
-    const player = room.players.find(p => p.id === socket.id);
+    const player = r.players.find(p => p.id === socket.id);
     if (!player) return;
 
-    clearRoomTimer(room);
+    clearTimer(r);
     const winner = player.symbol === 'X' ? 'O' : 'X';
-    io.to(roomCode).emit('gameOver', {
+    io.to(code).emit('gameOver', {
       winner,
       reason: `Player ${player.symbol} resigned. Player ${winner} wins!`,
-      board: room.board
+      board: r.board
     });
-    delete rooms[roomCode];
+    delete rooms[code];
   });
 
-  socket.on('offerDraw', (roomCode) => {
-    const room = rooms[roomCode];
-    if (!room || room.players.length < 2) return;
-
-    const player = room.players.find(p => p.id === socket.id);
-    if (!player) return;
-
-    socket.to(roomCode).emit('drawOffered', { from: player.symbol });
+  socket.on('offerDraw', code => {
+    const r = rooms[code];
+    if (r && r.players.length >= 2) socket.to(code).emit('drawOffered');
   });
 
   socket.on('respondDraw', ({ roomCode, accepted }) => {
-    const room = rooms[roomCode];
-    if (!room || room.players.length < 2) return;
+    const r = rooms[roomCode];
+    if (!r || r.players.length < 2) return;
 
     if (accepted) {
-      clearRoomTimer(room);
+      clearTimer(r);
       io.to(roomCode).emit('gameOver', {
         winner: 'Draw',
         reason: 'Match ended in a Draw by agreement!',
-        board: room.board
+        board: r.board
       });
       delete rooms[roomCode];
     } else {
@@ -231,65 +216,46 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('pingCheck', (cb) => {
+  socket.on('pingCheck', cb => {
     if (typeof cb === 'function') cb();
   });
 
   socket.on('updatePing', ({ roomCode, ping }) => {
-    const room = rooms[roomCode];
-    if (!room) return;
-
-    const player = room.players.find(p => p.id === socket.id);
+    const r = rooms[roomCode];
+    const player = r?.players.find(x => x.id === socket.id);
     if (player) {
       player.ping = ping;
-      io.to(roomCode).emit('pingUpdate', room.players);
+      io.to(roomCode).emit('pingUpdate', r.players);
     }
   });
 
   socket.on('disconnect', () => {
-    for (const [roomCode, room] of Object.entries(rooms)) {
-      const playerIndex = room.players.findIndex(p => p.id === socket.id);
-      if (playerIndex !== -1) {
-        clearRoomTimer(room);
-        if (room.players.length === 2) {
-          const disconnectedPlayer = room.players[playerIndex];
-          const winner = disconnectedPlayer.symbol === 'X' ? 'O' : 'X';
-          io.to(roomCode).emit('gameOver', {
+    for (const [code, r] of Object.entries(rooms)) {
+      const pIdx = r.players.findIndex(p => p.id === socket.id);
+      if (pIdx !== -1) {
+        clearTimer(r);
+        if (r.players.length === 2) {
+          const loser = r.players[pIdx].symbol;
+          const winner = loser === 'X' ? 'O' : 'X';
+          io.to(code).emit('gameOver', {
             winner,
-            reason: `Player ${disconnectedPlayer.symbol} disconnected. Player ${winner} wins!`,
-            board: room.board
+            reason: `Player ${loser} disconnected. Player ${winner} wins!`,
+            board: r.board
           });
         }
-        delete rooms[roomCode];
+        delete rooms[code];
         break;
       }
 
-      const specIndex = room.spectators.indexOf(socket.id);
-      if (specIndex !== -1) {
-        room.spectators.splice(specIndex, 1);
-        io.to(roomCode).emit('spectatorUpdate', room.spectators.length);
+      const sIdx = r.spectators.indexOf(socket.id);
+      if (sIdx !== -1) {
+        r.spectators.splice(sIdx, 1);
+        io.to(code).emit('spectatorUpdate', r.spectators.length);
         break;
       }
     }
   });
 });
-
-function checkWin(board, r, c, sym) {
-  const dirs = [[0, 1], [1, 0], [1, 1], [1, -1]];
-  for (let [dr, dc] of dirs) {
-    let count = 1;
-    for (let step of [1, -1]) {
-      let nr = r + dr * step, nc = c + dc * step;
-      while (nr >= 0 && nr < BOARD_SIZE && nc >= 0 && nc < BOARD_SIZE && board[nr][nc] === sym) {
-        count++;
-        nr += dr * step;
-        nc += dc * step;
-      }
-    }
-    if (count >= 5) return true;
-  }
-  return false;
-}
 
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => console.log(`Server running on http://localhost:${PORT}`));
