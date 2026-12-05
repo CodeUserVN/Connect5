@@ -32,6 +32,7 @@ function setMode(mode) {
 
   if (mode === 'local') {
     $('pingBar').style.display = 'none';
+    $('spectatorPingBar').style.display = 'none';
     $('roomInput').style.display = 'none';
     $('joinOnlineBtn').style.display = 'none';
     $('timerPanel').style.display = 'none';
@@ -41,7 +42,6 @@ function setMode(mode) {
     $('localRestartBtn').style.display = 'inline-block';
     startLocalGame();
   } else {
-    $('pingBar').style.display = 'flex';
     $('roomInput').style.display = 'inline-block';
     $('joinOnlineBtn').style.display = 'inline-block';
     $('timerPanel').style.display = 'flex';
@@ -65,6 +65,7 @@ function backToMenu() {
   $('modeSelect').style.display = 'flex';
   $('controls').style.display = 'none';
   $('pingBar').style.display = 'none';
+  $('spectatorPingBar').style.display = 'none';
   $('gameArea').style.display = 'none';
   $('waitScreen').style.display = 'none';
   $('spectatePrompt').style.display = 'none';
@@ -166,19 +167,17 @@ function renderClock() {
 
 setInterval(renderClock, 100);
 
-function syncTurn(ms, turn) {
-  activeTurnSymbol = turn;
-  localDeadline = turn ? Date.now() + ms : null;
-  renderClock();
-}
-
 setInterval(() => {
-  if (currentMode !== 'online' || !currentRoom || !mySymbol) return;
+  if (currentMode !== 'online' || !currentRoom) return;
   const start = Date.now();
   socket.emit('pingCheck', () => {
     const ms = Date.now() - start;
-    $('myPing').innerText = ms;
-    socket.emit('updatePing', { roomCode: currentRoom, ping: ms });
+    if (mySymbol) {
+      $('myPing').innerText = ms;
+      socket.emit('updatePing', { roomCode: currentRoom, ping: ms });
+    } else {
+      $('specPing').innerText = ms;
+    }
   });
 }, 1000);
 
@@ -222,8 +221,10 @@ function cancelWait() {
 
   $('roomInput').value = '';
   $('waitScreen').style.display = 'none';
+  $('pingBar').style.display = 'none';
+  $('spectatorPingBar').style.display = 'none';
   $('status').innerText = 'Enter a room code or click Join Online Game to create one';
-  $('myPing').innerText = $('oppPing').innerText = '--';
+  $('myPing').innerText = $('oppPing').innerText = $('specPing').innerText = '--';
   $('spectatorCount').innerText = '0';
 }
 
@@ -271,23 +272,22 @@ socket.on('playerAssigned', ({ symbol, roomCode }) => {
   $('roomInput').value = currentRoom;
   mySymbol = symbol || '';
   $('matchActions').style.display = mySymbol ? 'flex' : 'none';
+
+  if (mySymbol) {
+    $('pingBar').style.display = 'flex';
+    $('spectatorPingBar').style.display = 'none';
+  } else {
+    $('pingBar').style.display = 'none';
+    $('spectatorPingBar').style.display = 'flex';
+  }
+
   renderClock();
 });
 
 socket.on('spectatorUpdate', count => $('spectatorCount').innerText = count);
 
 socket.on('pingUpdate', players => {
-  if (currentMode !== 'online') return;
-  if (!mySymbol) {
-    const pX = players.find(p => p.symbol === 'X');
-    const pO = players.find(p => p.symbol === 'O');
-    $('pingLabel1').innerText = 'Player X';
-    $('pingLabel2').innerText = 'Player O';
-    $('myPing').innerText = pX?.ping ?? '--';
-    $('oppPing').innerText = pO?.ping ?? '--';
-    return;
-  }
-
+  if (currentMode !== 'online' || !mySymbol) return;
   $('pingLabel1').innerText = 'Your Ping';
   $('pingLabel2').innerText = 'Opponent';
   const me = players.find(p => p.id === socket.id);
