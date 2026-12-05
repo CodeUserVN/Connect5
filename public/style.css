@@ -33,10 +33,18 @@ body {
   transition: 0.2s;
 }
 
-.ping-row, .prompt-btns, .draw-btns, #controls, #matchActions, #resignArea, #resignConfirmBox, #modeSelect {
+.ping-row, #controls, #matchActions, #resignArea, #resignConfirmBox, #modeSelect {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.prompt-btns, .draw-btns {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 14px;
 }
 
 #modeSelect {
