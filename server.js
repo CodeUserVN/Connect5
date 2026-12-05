@@ -7,7 +7,7 @@ const server = http.createServer(app);
 const io = new Server(server);
 
 const BOARD_SIZE = 20;
-const TURN_TIME = 20000;
+const TURN_TIME = 30000;
 const rooms = {};
 
 app.use(express.static('public'));
