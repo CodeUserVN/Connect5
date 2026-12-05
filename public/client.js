@@ -274,7 +274,6 @@ socket.on('playerAssigned', ({ symbol, roomCode }) => {
   $('roomInput').value = currentRoom;
   mySymbol = symbol || '';
   
-  // If spectator, hide resign/draw match actions
   if (mySymbol) {
     $('matchActions').style.display = 'flex';
     $('pingBar').style.display = 'flex';
