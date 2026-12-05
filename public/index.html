@@ -23,13 +23,19 @@
     </div>
   </div>
 
+  <div id="modeSelect">
+    <button onclick="setMode('local')">📱 Local Mode (1 Device)</button>
+    <button onclick="setMode('online')">🌐 Online Multiplayer</button>
+  </div>
+
   <div id="controls">
+    <button onclick="backToMenu()" id="menuBtn">⬅️ Main Menu</button>
     <input id="roomInput" placeholder="Room Code" />
-    <button onclick="join()">Join Game</button>
+    <button onclick="joinOnline()" id="joinOnlineBtn">Join Online Game</button>
     <button id="themeBtn" onclick="toggleTheme()">🌙 Dark Mode</button>
   </div>
 
-  <p id="status">Enter a room code or click Join Game to create one</p>
+  <p id="status">Select a game mode above</p>
 
   <div id="waitScreen" class="modal-card">
     <div class="spinner"></div>
@@ -69,6 +75,7 @@
           </div>
         </div>
         <button id="drawBtn" onclick="offerDraw()">Offer Draw</button>
+        <button id="localRestartBtn" onclick="startLocalGame()" style="display:none;">Restart</button>
       </div>
     </div>
 
