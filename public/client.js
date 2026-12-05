@@ -1,4 +1,6 @@
 const socket = io();
+const $ = id => document.getElementById(id);
+
 let currentRoom = '';
 let pendingSpectateRoom = '';
 let mySymbol = '';
@@ -8,261 +10,208 @@ let activeTurnSymbol = null;
 
 if (localStorage.getItem('theme') === 'dark') {
   document.body.classList.add('dark');
-  document.getElementById('themeBtn').innerText = '☀️ Light Mode';
+  $('themeBtn').innerText = '☀️ Light Mode';
 }
 
 function toggleTheme() {
   const isDark = document.body.classList.toggle('dark');
   localStorage.setItem('theme', isDark ? 'dark' : 'light');
-  document.getElementById('themeBtn').innerText = isDark ? '☀️ Light Mode' : '🌙 Dark Mode';
+  $('themeBtn').innerText = isDark ? '☀️ Light Mode' : '🌙 Dark Mode';
 }
 
-function renderClockFromDeadline() {
-  const isSpectator = !mySymbol;
-  const bottomKey = isSpectator ? 'X' : mySymbol;
-  const topKey = bottomKey === 'X' ? 'O' : 'X';
+function renderClock() {
+  const isSpec = !mySymbol;
+  const bottomSymbol = isSpec ? 'X' : mySymbol;
 
-  document.getElementById('timerLabelTop').innerText = isSpectator ? 'Player O' : 'Opponent';
-  document.getElementById('timerLabelBottom').innerText = isSpectator ? 'Player X' : 'You';
+  $('timerLabelTop').innerText = isSpec ? 'Player O' : 'Opponent';
+  $('timerLabelBottom').innerText = isSpec ? 'Player X' : 'You';
 
-  const bottomBox = document.getElementById('myTimerBox');
-  const topBox = document.getElementById('oppTimerBox');
-  const bottomTimeEl = document.getElementById('myTime');
-  const topTimeEl = document.getElementById('oppTime');
+  const bBox = $('myTimerBox');
+  const tBox = $('oppTimerBox');
 
   if (gameEnded || !localDeadline || !activeTurnSymbol) {
-    bottomBox.classList.remove('active-timer', 'low-time');
-    topBox.classList.remove('active-timer', 'low-time');
+    bBox.className = tBox.className = 'timer-box';
     return;
   }
 
-  const remainingMs = Math.max(0, localDeadline - Date.now());
-  const secs = Math.ceil(remainingMs / 1000);
+  const secs = Math.ceil(Math.max(0, localDeadline - Date.now()) / 1000);
+  const isMyTurn = activeTurnSymbol === bottomSymbol;
 
-  if (activeTurnSymbol === bottomKey) {
-    bottomTimeEl.innerText = `${secs}s`;
-    topTimeEl.innerText = '20s';
-    bottomBox.classList.add('active-timer');
-    topBox.classList.remove('active-timer');
-    bottomBox.classList.toggle('low-time', secs <= 5);
-    topBox.classList.remove('low-time');
-  } else {
-    topTimeEl.innerText = `${secs}s`;
-    bottomTimeEl.innerText = '20s';
-    topBox.classList.add('active-timer');
-    bottomBox.classList.remove('active-timer');
-    topBox.classList.toggle('low-time', secs <= 5);
-    bottomBox.classList.remove('low-time');
-  }
+  $('myTime').innerText = `${isMyTurn ? secs : 20}s`;
+  $('oppTime').innerText = `${!isMyTurn ? secs : 20}s`;
+
+  bBox.className = `timer-box ${isMyTurn ? 'active-timer' : ''} ${isMyTurn && secs <= 5 ? 'low-time' : ''}`;
+  tBox.className = `timer-box ${!isMyTurn ? 'active-timer' : ''} ${!isMyTurn && secs <= 5 ? 'low-time' : ''}`;
 }
 
-setInterval(renderClockFromDeadline, 100);
+setInterval(renderClock, 100);
 
-function syncTurnClock(remainingMs, turn) {
+function syncTurn(ms, turn) {
   activeTurnSymbol = turn;
-  localDeadline = turn ? Date.now() + remainingMs : null;
-  renderClockFromDeadline();
+  localDeadline = turn ? Date.now() + ms : null;
+  renderClock();
 }
 
-function measurePing() {
+setInterval(() => {
   if (!currentRoom || !mySymbol) return;
   const start = Date.now();
   socket.emit('pingCheck', () => {
     const ms = Date.now() - start;
-    document.getElementById('myPing').innerText = ms;
+    $('myPing').innerText = ms;
     socket.emit('updatePing', { roomCode: currentRoom, ping: ms });
   });
-}
-
-setInterval(measurePing, 1000);
+}, 1000);
 
 function resetResignUI() {
-  document.getElementById('resignBtn').style.display = 'inline-block';
-  document.getElementById('resignConfirmBox').style.display = 'none';
+  $('resignBtn').style.display = 'inline-block';
+  $('resignConfirmBox').style.display = 'none';
 }
 
 function join() {
-  const code = document.getElementById('roomInput').value.trim();
-
   pendingSpectateRoom = '';
-  document.getElementById('spectatePrompt').style.display = 'none';
   gameEnded = false;
-  localDeadline = null;
-  activeTurnSymbol = null;
-  resetResignUI();
-  document.getElementById('drawPrompt').style.display = 'none';
-  document.getElementById('drawBtn').disabled = false;
-  document.getElementById('drawBtn').innerText = 'Offer Draw';
-  document.getElementById('resignBtn').disabled = false;
-  document.getElementById('spectatorCount').innerText = '0';
+  localDeadline = activeTurnSymbol = null;
 
-  socket.emit('joinRoom', { roomCode: code, asSpectator: false });
+  resetResignUI();
+  $('spectatePrompt').style.display = 'none';
+  $('drawPrompt').style.display = 'none';
+  $('drawBtn').disabled = false;
+  $('drawBtn').innerText = 'Offer Draw';
+  $('resignBtn').disabled = false;
+  $('spectatorCount').innerText = '0';
+
+  socket.emit('joinRoom', { roomCode: $('roomInput').value.trim(), asSpectator: false });
 }
 
 function confirmSpectate(accepted) {
-  document.getElementById('spectatePrompt').style.display = 'none';
+  $('spectatePrompt').style.display = 'none';
   if (accepted && pendingSpectateRoom) {
     currentRoom = pendingSpectateRoom;
-    pendingSpectateRoom = '';
     socket.emit('joinRoom', { roomCode: currentRoom, asSpectator: true });
   } else {
-    pendingSpectateRoom = '';
     currentRoom = '';
-    document.getElementById('status').innerText = 'Enter a room code or click Join Game to create one';
+    $('status').innerText = 'Enter a room code or click Join Game to create one';
   }
+  pendingSpectateRoom = '';
 }
 
 function cancelWait() {
-  if (currentRoom) {
-    socket.emit('cancelWait', currentRoom);
-  }
-  currentRoom = '';
-  mySymbol = '';
-  localDeadline = null;
-  activeTurnSymbol = null;
-  document.getElementById('roomInput').value = '';
-  document.getElementById('waitScreen').style.display = 'none';
-  document.getElementById('status').innerText = 'Enter a room code or click Join Game to create one';
-  document.getElementById('myPing').innerText = '--';
-  document.getElementById('oppPing').innerText = '--';
-  document.getElementById('spectatorCount').innerText = '0';
+  if (currentRoom) socket.emit('cancelWait', currentRoom);
+  currentRoom = mySymbol = '';
+  localDeadline = activeTurnSymbol = null;
+
+  $('roomInput').value = '';
+  $('waitScreen').style.display = 'none';
+  $('status').innerText = 'Enter a room code or click Join Game to create one';
+  $('myPing').innerText = $('oppPing').innerText = '--';
+  $('spectatorCount').innerText = '0';
 }
 
 function askResign() {
   if (!gameEnded && currentRoom && mySymbol) {
-    document.getElementById('resignBtn').style.display = 'none';
-    document.getElementById('resignConfirmBox').style.display = 'flex';
+    $('resignBtn').style.display = 'none';
+    $('resignConfirmBox').style.display = 'flex';
   }
 }
 
-function cancelResign() {
-  resetResignUI();
-}
+function cancelResign() { resetResignUI(); }
 
 function confirmResign() {
   resetResignUI();
-  if (!gameEnded && currentRoom && mySymbol) {
-    socket.emit('resign', currentRoom);
-  }
+  if (!gameEnded && currentRoom && mySymbol) socket.emit('resign', currentRoom);
 }
 
 function offerDraw() {
   if (!gameEnded && currentRoom && mySymbol) {
-    const drawBtn = document.getElementById('drawBtn');
-    drawBtn.disabled = true;
-    drawBtn.innerText = 'Draw Sent...';
+    $('drawBtn').disabled = true;
+    $('drawBtn').innerText = 'Draw Sent...';
     socket.emit('offerDraw', currentRoom);
   }
 }
 
 function respondDraw(accepted) {
-  document.getElementById('drawPrompt').style.display = 'none';
-  if (currentRoom) {
-    socket.emit('respondDraw', { roomCode: currentRoom, accepted });
-  }
+  $('drawPrompt').style.display = 'none';
+  if (currentRoom) socket.emit('respondDraw', { roomCode: currentRoom, accepted });
 }
 
-socket.on('roomCodeGenerated', (generatedCode) => {
-  currentRoom = generatedCode;
-  document.getElementById('roomInput').value = generatedCode;
+socket.on('roomCodeGenerated', code => {
+  currentRoom = code;
+  $('roomInput').value = code;
 });
 
-socket.on('roomFullPrompt', (roomCode) => {
-  pendingSpectateRoom = roomCode;
-  document.getElementById('waitScreen').style.display = 'none';
-  document.getElementById('gameArea').style.display = 'none';
-  document.getElementById('spectatePrompt').style.display = 'block';
-  document.getElementById('status').innerText = 'Room is full';
+socket.on('roomFullPrompt', code => {
+  pendingSpectateRoom = code;
+  $('waitScreen').style.display = $('gameArea').style.display = 'none';
+  $('spectatePrompt').style.display = 'block';
+  $('status').innerText = 'Room is full';
 });
 
 socket.on('playerAssigned', ({ symbol, roomCode }) => {
-  currentRoom = roomCode || document.getElementById('roomInput').value.trim();
-  document.getElementById('roomInput').value = currentRoom;
+  currentRoom = roomCode || $('roomInput').value.trim();
+  $('roomInput').value = currentRoom;
   mySymbol = symbol || '';
-  document.getElementById('matchActions').style.display = mySymbol ? 'flex' : 'none';
-  if (mySymbol) measurePing();
-  renderClockFromDeadline();
+  $('matchActions').style.display = mySymbol ? 'flex' : 'none';
+  renderClock();
 });
 
-socket.on('spectatorUpdate', (count) => {
-  document.getElementById('spectatorCount').innerText = count;
-});
+socket.on('spectatorUpdate', count => $('spectatorCount').innerText = count);
 
-socket.on('pingUpdate', (players) => {
+socket.on('pingUpdate', players => {
   if (!mySymbol) {
     const pX = players.find(p => p.symbol === 'X');
     const pO = players.find(p => p.symbol === 'O');
-    document.getElementById('pingLabel1').innerText = 'Player X';
-    document.getElementById('pingLabel2').innerText = 'Player O';
-    document.getElementById('myPing').innerText = pX && pX.ping !== null ? pX.ping : '--';
-    document.getElementById('oppPing').innerText = pO && pO.ping !== null ? pO.ping : '--';
+    $('pingLabel1').innerText = 'Player X';
+    $('pingLabel2').innerText = 'Player O';
+    $('myPing').innerText = pX?.ping ?? '--';
+    $('oppPing').innerText = pO?.ping ?? '--';
     return;
   }
 
-  document.getElementById('pingLabel1').innerText = 'Your Ping';
-  document.getElementById('pingLabel2').innerText = 'Opponent';
+  $('pingLabel1').innerText = 'Your Ping';
+  $('pingLabel2').innerText = 'Opponent';
   const me = players.find(p => p.id === socket.id);
   const opp = players.find(p => p.id !== socket.id);
-
-  document.getElementById('myPing').innerText = me && me.ping !== null ? me.ping : '--';
-  document.getElementById('oppPing').innerText = opp && opp.ping !== null ? opp.ping : '--';
+  $('myPing').innerText = me?.ping ?? '--';
+  $('oppPing').innerText = opp?.ping ?? '--';
 });
 
-socket.on('timerUpdate', ({ remainingMs, turn }) => {
-  syncTurnClock(remainingMs, turn);
-});
-
-socket.on('drawOffered', () => {
-  if (!gameEnded && mySymbol) {
-    document.getElementById('drawPrompt').style.display = 'block';
-  }
-});
-
+socket.on('timerUpdate', ({ remainingMs, turn }) => syncTurn(remainingMs, turn));
+socket.on('drawOffered', () => { if (!gameEnded && mySymbol) $('drawPrompt').style.display = 'block'; });
 socket.on('drawDeclined', () => {
-  const drawBtn = document.getElementById('drawBtn');
-  drawBtn.disabled = false;
-  drawBtn.innerText = 'Offer Draw';
+  $('drawBtn').disabled = false;
+  $('drawBtn').innerText = 'Offer Draw';
 });
 
-socket.on('gameState', (room) => {
-  const waitScreen = document.getElementById('waitScreen');
-  const gameArea = document.getElementById('gameArea');
-
-  if (typeof room.spectatorCount === 'number') {
-    document.getElementById('spectatorCount').innerText = room.spectatorCount;
-  }
+socket.on('gameState', room => {
+  $('spectatorCount').innerText = room.spectatorCount ?? 0;
 
   if (room.players.length < 2) {
-    waitScreen.style.display = 'block';
-    gameArea.style.display = 'none';
-    document.getElementById('status').innerText = 'Waiting for opponent...';
+    $('waitScreen').style.display = 'block';
+    $('gameArea').style.display = 'none';
+    $('status').innerText = 'Waiting for opponent...';
     return;
   }
 
-  waitScreen.style.display = 'none';
-  gameArea.style.display = 'flex';
-  syncTurnClock(room.remainingMs, room.turn);
-
-  document.getElementById('status').innerText =
-    `You: ${mySymbol || 'Spectator'} | Turn: ${room.turn}`;
+  $('waitScreen').style.display = 'none';
+  $('gameArea').style.display = 'flex';
+  syncTurn(room.remainingMs, room.turn);
+  $('status').innerText = `You: ${mySymbol || 'Spectator'} | Turn: ${room.turn}`;
   renderBoard(room.board, room.turn);
 });
 
 socket.on('gameOver', ({ reason, board }) => {
   gameEnded = true;
-  localDeadline = null;
-  activeTurnSymbol = null;
+  localDeadline = activeTurnSymbol = null;
   resetResignUI();
-  document.getElementById('drawPrompt').style.display = 'none';
-  document.getElementById('resignBtn').disabled = true;
-  document.getElementById('drawBtn').disabled = true;
-  renderClockFromDeadline();
+  $('drawPrompt').style.display = 'none';
+  $('resignBtn').disabled = $('drawBtn').disabled = true;
+  renderClock();
   renderBoard(board, null);
-  document.getElementById('status').innerText = reason;
+  $('status').innerText = reason;
 });
 
 function renderBoard(board, currentTurn) {
-  const boardDiv = document.getElementById('board');
+  const boardDiv = $('board');
   boardDiv.innerHTML = '';
 
   board.forEach((row, r) => {
@@ -270,15 +219,13 @@ function renderBoard(board, currentTurn) {
       const div = document.createElement('div');
       div.className = 'cell';
       div.innerText = cell || '';
-      if (cell === 'X') div.style.color = 'var(--x-color)';
-      if (cell === 'O') div.style.color = 'var(--o-color)';
+      if (cell) div.style.color = `var(--${cell.toLowerCase()})`;
 
       div.onclick = () => {
         if (!gameEnded && currentRoom && mySymbol === currentTurn && !cell) {
           socket.emit('makeMove', { roomCode: currentRoom, row: r, col: c });
         }
       };
-
       boardDiv.appendChild(div);
     });
   });
