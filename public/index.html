@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Connect 5 (20x20)</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="pingBar">
+    <div class="ping-row">
+      <span id="pingLabel1" class="ping-label">Your Ping</span>
+      <span class="ping-val"><span id="myPing">--</span> ms</span>
+    </div>
+    <div class="ping-row">
+      <span id="pingLabel2" class="ping-label">Opponent</span>
+      <span class="ping-val"><span id="oppPing">--</span> ms</span>
+    </div>
+    <div class="ping-row">
+      <span class="ping-label">Spectators</span>
+      <span id="spectatorCount" class="ping-val">0</span>
+    </div>
+  </div>
+
+  <div id="controls">
+    <input id="roomInput" placeholder="Room Code" />
+    <button onclick="join()">Join Game</button>
+    <button id="themeBtn" onclick="toggleTheme()">🌙 Dark Mode</button>
+  </div>
+
+  <p id="status">Enter a room code or click Join Game to create one</p>
+
+  <div id="waitScreen" class="modal-card">
+    <div class="spinner"></div>
+    <h3>Waiting for Player 2 to join...</h3>
+    <button class="danger-btn" onclick="cancelWait()">Cancel</button>
+  </div>
+
+  <div id="spectatePrompt" class="modal-card">
+    <h3>Code already used. Spectate game?</h3>
+    <div class="prompt-btns">
+      <button class="accept-btn" onclick="confirmSpectate(true)">Yes</button>
+      <button class="danger-btn" onclick="confirmSpectate(false)">No</button>
+    </div>
+  </div>
+
+  <div id="gameArea">
+    <div id="timerPanel">
+      <div id="oppTimerBox" class="timer-box">
+        <span id="timerLabelTop" class="timer-label">Opponent</span>
+        <span id="oppTime" class="timer-clock">20s</span>
+      </div>
+      <div id="myTimerBox" class="timer-box">
+        <span id="timerLabelBottom" class="timer-label">You</span>
+        <span id="myTime" class="timer-clock">20s</span>
+      </div>
+    </div>
+
+    <div id="boardColumn">
+      <div id="board"></div>
+      <div id="matchActions">
+        <div id="resignArea">
+          <button id="resignBtn" class="danger-btn" onclick="askResign()">Resign</button>
+          <div id="resignConfirmBox" style="display: none;">
+            <span class="confirm-text">Are you sure?</span>
+            <button class="danger-btn" onclick="confirmResign()">Yes, Resign</button>
+            <button onclick="cancelResign()">No</button>
+          </div>
+        </div>
+        <button id="drawBtn" onclick="offerDraw()">Offer Draw</button>
+      </div>
+    </div>
+
+    <div id="drawPrompt">
+      <p>Opponent offers a draw</p>
+      <div class="draw-btns">
+        <button class="accept-btn" onclick="respondDraw(true)">Accept</button>
+        <button class="danger-btn" onclick="respondDraw(false)">Decline</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="client.js"></script>
+</body>
+</html>
