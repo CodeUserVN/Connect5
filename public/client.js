@@ -158,8 +158,8 @@ function renderClock() {
   const secs = Math.ceil(Math.max(0, localDeadline - Date.now()) / 1000);
   const isMyTurn = activeTurnSymbol === bottomSymbol;
 
-  $('myTime').innerText = `${isMyTurn ? secs : 20}s`;
-  $('oppTime').innerText = `${!isMyTurn ? secs : 20}s`;
+  $('myTime').innerText = `${isMyTurn ? secs : 30}s`;
+  $('oppTime').innerText = `${!isMyTurn ? secs : 30}s`;
 
   bBox.className = `timer-box ${isMyTurn ? 'active-timer' : ''} ${isMyTurn && secs <= 5 ? 'low-time' : ''}`;
   tBox.className = `timer-box ${!isMyTurn ? 'active-timer' : ''} ${!isMyTurn && secs <= 5 ? 'low-time' : ''}`;
@@ -221,6 +221,7 @@ function cancelWait() {
 
   $('roomInput').value = '';
   $('waitScreen').style.display = 'none';
+  $('spectatePrompt').style.display = 'none';
   $('pingBar').style.display = 'none';
   $('spectatorPingBar').style.display = 'none';
   $('status').innerText = 'Enter a room code or click Join Online Game to create one';
@@ -262,7 +263,8 @@ socket.on('roomCodeGenerated', code => {
 
 socket.on('roomFullPrompt', code => {
   pendingSpectateRoom = code;
-  $('waitScreen').style.display = $('gameArea').style.display = 'none';
+  $('waitScreen').style.display = 'none';
+  $('gameArea').style.display = 'none';
   $('spectatePrompt').style.display = 'block';
   $('status').innerText = 'Room is full';
 });
@@ -271,12 +273,14 @@ socket.on('playerAssigned', ({ symbol, roomCode }) => {
   currentRoom = roomCode || $('roomInput').value.trim();
   $('roomInput').value = currentRoom;
   mySymbol = symbol || '';
-  $('matchActions').style.display = mySymbol ? 'flex' : 'none';
-
+  
+  // If spectator, hide resign/draw match actions
   if (mySymbol) {
+    $('matchActions').style.display = 'flex';
     $('pingBar').style.display = 'flex';
     $('spectatorPingBar').style.display = 'none';
   } else {
+    $('matchActions').style.display = 'none';
     $('pingBar').style.display = 'none';
     $('spectatorPingBar').style.display = 'flex';
   }
@@ -321,9 +325,16 @@ socket.on('gameState', room => {
   }
 
   $('waitScreen').style.display = 'none';
+  $('spectatePrompt').style.display = 'none';
   $('gameArea').style.display = 'flex';
   syncTurn(room.remainingMs, room.turn);
-  $('status').innerText = `You: ${mySymbol || 'Spectator'} | Turn: ${room.turn}`;
+  
+  if (mySymbol) {
+    $('status').innerText = `You: ${mySymbol} | Turn: ${room.turn}`;
+  } else {
+    $('status').innerText = `Spectating | Turn: ${room.turn}`;
+  }
+  
   renderOnlineBoard(room.board, room.turn);
 });
 
@@ -351,7 +362,7 @@ function renderOnlineBoard(board, currentTurn) {
       if (cell) div.style.color = `var(--${cell.toLowerCase()})`;
 
       div.onclick = () => {
-        if (!onlineGameEnded && currentRoom && mySymbol === currentTurn && !cell) {
+        if (!onlineGameEnded && currentRoom && mySymbol && mySymbol === currentTurn && !cell) {
           socket.emit('makeMove', { roomCode: currentRoom, row: r, col: c });
         }
       };
