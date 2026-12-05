@@ -58,10 +58,9 @@ body {
   font-weight: bold;
 }
 
-#pingBar {
+#pingBar, #spectatorPingBar {
   position: fixed;
   top: 16px;
-  left: 16px;
   display: none;
   flex-direction: column;
   gap: 6px;
@@ -71,9 +70,12 @@ body {
   border-radius: 10px;
   box-shadow: var(--shadow);
   font-size: 13px;
-  min-width: 145px;
+  min-width: 130px;
   pointer-events: none;
 }
+
+#pingBar { left: 16px; }
+#spectatorPingBar { right: 16px; }
 
 .ping-row { justify-content: space-between; gap: 12px; }
 .ping-label, .timer-label { opacity: 0.75; font-size: 12px; }
