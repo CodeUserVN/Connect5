@@ -27,7 +27,7 @@ function toggleTheme() {
 
 function setMode(mode) {
   currentMode = mode;
-  $('modeSelect.style') || ($('modeSelect').style.display = 'none');
+  $('modeSelect').style.display = 'none';
   $('controls').style.display = 'flex';
 
   if (mode === 'local') {
@@ -36,7 +36,7 @@ function setMode(mode) {
     $('joinOnlineBtn').style.display = 'none';
     $('timerPanel').style.display = 'none';
     $('matchActions').style.display = 'flex';
-    $('resignBtn').style.display = 'none';
+    $('resignArea').style.display = 'none';
     $('drawBtn').style.display = 'none';
     $('localRestartBtn').style.display = 'inline-block';
     startLocalGame();
@@ -45,6 +45,10 @@ function setMode(mode) {
     $('roomInput').style.display = 'inline-block';
     $('joinOnlineBtn').style.display = 'inline-block';
     $('timerPanel').style.display = 'flex';
+    $('matchActions').style.display = 'flex';
+    $('resignArea').style.display = 'flex';
+    $('resignBtn').style.display = 'inline-block';
+    $('drawBtn').style.display = 'inline-block';
     $('localRestartBtn').style.display = 'none';
     $('gameArea').style.display = 'none';
     $('status').innerText = 'Enter a room code or click Join Online Game to create one';
