@@ -2,10 +2,11 @@ const socket = io();
 const $ = id => document.getElementById(id);
 
 const BOARD_SIZE = 20;
-let currentMode = ''; 
+let currentMode = '';
 let localBoard = Array(BOARD_SIZE).fill(null).map(() => Array(BOARD_SIZE).fill(null));
 let localTurn = 'X';
 let localGameEnded = false;
+let localLastMove = null;
 
 let currentRoom = '';
 let pendingSpectateRoom = '';
@@ -13,6 +14,7 @@ let mySymbol = '';
 let onlineGameEnded = false;
 let localDeadline = null;
 let activeTurnSymbol = null;
+let onlineLastMove = null;
 
 if (localStorage.getItem('theme') === 'dark') {
   document.body.classList.add('dark');
@@ -62,6 +64,8 @@ function backToMenu() {
   currentMode = '';
   currentRoom = '';
   mySymbol = '';
+  localLastMove = null;
+  onlineLastMove = null;
   $('modeSelect').style.display = 'flex';
   $('controls').style.display = 'none';
   $('pingBar').style.display = 'none';
@@ -75,6 +79,7 @@ function startLocalGame() {
   localBoard = Array(BOARD_SIZE).fill(null).map(() => Array(BOARD_SIZE).fill(null));
   localTurn = 'X';
   localGameEnded = false;
+  localLastMove = null;
   $('status').innerText = "Player X's Turn";
   $('gameArea').style.display = 'flex';
   renderLocalBoard();
@@ -84,6 +89,7 @@ function makeLocalMove(r, c) {
   if (localGameEnded || localBoard[r][c]) return;
 
   localBoard[r][c] = localTurn;
+  localLastMove = { row: r, col: c };
 
   if (checkWinCondition(localBoard, r, c, localTurn)) {
     localGameEnded = true;
@@ -113,8 +119,18 @@ function renderLocalBoard() {
       const div = document.createElement('div');
       div.className = 'cell';
       div.innerText = cell || '';
+
       if (cell === 'X') div.style.color = 'var(--x)';
       if (cell === 'O') div.style.color = 'var(--o)';
+
+      if (
+        localLastMove &&
+        localLastMove.row === r &&
+        localLastMove.col === c
+      ) {
+        div.classList.add('last-move');
+      }
+
       div.onclick = () => makeLocalMove(r, c);
       boardDiv.appendChild(div);
     });
@@ -123,17 +139,27 @@ function renderLocalBoard() {
 
 function checkWinCondition(board, r, c, sym) {
   const directions = [[0, 1], [1, 0], [1, 1], [1, -1]];
+
   return directions.some(([dr, dc]) => {
     let count = 1;
+
     for (const step of [1, -1]) {
       let nr = r + dr * step;
       let nc = c + dc * step;
-      while (nr >= 0 && nr < BOARD_SIZE && nc >= 0 && nc < BOARD_SIZE && board[nr][nc] === sym) {
+
+      while (
+        nr >= 0 &&
+        nr < BOARD_SIZE &&
+        nc >= 0 &&
+        nc < BOARD_SIZE &&
+        board[nr][nc] === sym
+      ) {
         count++;
         nr += dr * step;
         nc += dc * step;
       }
     }
+
     return count >= 5;
   });
 }
@@ -179,7 +205,9 @@ function syncTurn(ms, turn) {
 
 setInterval(() => {
   if (currentMode !== 'online' || !currentRoom || !mySymbol) return;
+
   const start = Date.now();
+
   socket.emit('pingCheck', () => {
     const ms = Date.now() - start;
     $('myPing').innerText = ms;
@@ -196,6 +224,7 @@ function joinOnline() {
   pendingSpectateRoom = '';
   onlineGameEnded = false;
   localDeadline = activeTurnSymbol = null;
+  onlineLastMove = null;
 
   resetResignUI();
   $('spectatePrompt').style.display = 'none';
@@ -205,25 +234,36 @@ function joinOnline() {
   $('resignBtn').disabled = false;
   $('spectatorCount').innerText = '0';
 
-  socket.emit('joinRoom', { roomCode: $('roomInput').value.trim(), asSpectator: false });
+  socket.emit('joinRoom', {
+    roomCode: $('roomInput').value.trim(),
+    asSpectator: false
+  });
 }
 
 function confirmSpectate(accepted) {
   $('spectatePrompt').style.display = 'none';
+
   if (accepted && pendingSpectateRoom) {
     currentRoom = pendingSpectateRoom;
-    socket.emit('joinRoom', { roomCode: currentRoom, asSpectator: true });
+    onlineLastMove = null;
+    socket.emit('joinRoom', {
+      roomCode: currentRoom,
+      asSpectator: true
+    });
   } else {
     currentRoom = '';
     $('status').innerText = 'Enter a room code or click Join Online Game to create one';
   }
+
   pendingSpectateRoom = '';
 }
 
 function cancelWait() {
   if (currentRoom) socket.emit('cancelWait', currentRoom);
+
   currentRoom = mySymbol = '';
   localDeadline = activeTurnSymbol = null;
+  onlineLastMove = null;
 
   $('roomInput').value = '';
   $('waitScreen').style.display = 'none';
@@ -239,11 +279,16 @@ function askResign() {
   }
 }
 
-function cancelResign() { resetResignUI(); }
+function cancelResign() {
+  resetResignUI();
+}
 
 function confirmResign() {
   resetResignUI();
-  if (!onlineGameEnded && currentRoom && mySymbol) socket.emit('resign', currentRoom);
+
+  if (!onlineGameEnded && currentRoom && mySymbol) {
+    socket.emit('resign', currentRoom);
+  }
 }
 
 function offerDraw() {
@@ -256,7 +301,13 @@ function offerDraw() {
 
 function respondDraw(accepted) {
   $('drawPrompt').style.display = 'none';
-  if (currentRoom) socket.emit('respondDraw', { roomCode: currentRoom, accepted });
+
+  if (currentRoom) {
+    socket.emit('respondDraw', {
+      roomCode: currentRoom,
+      accepted
+    });
+  }
 }
 
 socket.on('roomCodeGenerated', code => {
@@ -279,13 +330,17 @@ socket.on('playerAssigned', ({ symbol, roomCode }) => {
   renderClock();
 });
 
-socket.on('spectatorUpdate', count => $('spectatorCount').innerText = count);
+socket.on('spectatorUpdate', count => {
+  $('spectatorCount').innerText = count;
+});
 
 socket.on('pingUpdate', players => {
   if (currentMode !== 'online') return;
+
   if (!mySymbol) {
     const pX = players.find(p => p.symbol === 'X');
     const pO = players.find(p => p.symbol === 'O');
+
     $('pingLabel1').innerText = 'Player X';
     $('pingLabel2').innerText = 'Player O';
     $('myPing').innerText = pX?.ping ?? '--';
@@ -295,18 +350,24 @@ socket.on('pingUpdate', players => {
 
   $('pingLabel1').innerText = 'Your Ping';
   $('pingLabel2').innerText = 'Opponent';
+
   const me = players.find(p => p.id === socket.id);
   const opp = players.find(p => p.id !== socket.id);
+
   $('myPing').innerText = me?.ping ?? '--';
   $('oppPing').innerText = opp?.ping ?? '--';
 });
 
 socket.on('timerUpdate', ({ remainingMs, turn }) => {
-  if (currentMode === 'online') syncTurn(remainingMs, turn);
+  if (currentMode === 'online') {
+    syncTurn(remainingMs, turn);
+  }
 });
 
 socket.on('drawOffered', () => {
-  if (currentMode === 'online' && !onlineGameEnded && mySymbol) $('drawPrompt').style.display = 'block';
+  if (currentMode === 'online' && !onlineGameEnded && mySymbol) {
+    $('drawPrompt').style.display = 'block';
+  }
 });
 
 socket.on('drawDeclined', () => {
@@ -316,6 +377,7 @@ socket.on('drawDeclined', () => {
 
 socket.on('gameState', room => {
   if (currentMode !== 'online') return;
+
   $('spectatorCount').innerText = room.spectatorCount ?? 0;
 
   if (room.players.length < 2) {
@@ -327,24 +389,33 @@ socket.on('gameState', room => {
 
   $('waitScreen').style.display = 'none';
   $('gameArea').style.display = 'flex';
+
   syncTurn(room.remainingMs, room.turn);
+
   $('status').innerText = `You: ${mySymbol || 'Spectator'} | Turn: ${room.turn}`;
-  renderOnlineBoard(room.board, room.turn);
+
+  onlineLastMove = room.lastMove || null;
+  renderOnlineBoard(room.board, room.turn, onlineLastMove);
 });
 
-socket.on('gameOver', ({ reason, board }) => {
+socket.on('gameOver', ({ reason, board, lastMove }) => {
   if (currentMode !== 'online') return;
+
   onlineGameEnded = true;
   localDeadline = activeTurnSymbol = null;
+  onlineLastMove = lastMove || onlineLastMove;
+
   resetResignUI();
   $('drawPrompt').style.display = 'none';
   $('resignBtn').disabled = $('drawBtn').disabled = true;
+
   renderClock();
-  renderOnlineBoard(board, null);
+  renderOnlineBoard(board, null, onlineLastMove);
+
   $('status').innerText = reason;
 });
 
-function renderOnlineBoard(board, currentTurn) {
+function renderOnlineBoard(board, currentTurn, lastMove = null) {
   const boardDiv = $('board');
   boardDiv.innerHTML = '';
 
@@ -353,13 +424,34 @@ function renderOnlineBoard(board, currentTurn) {
       const div = document.createElement('div');
       div.className = 'cell';
       div.innerText = cell || '';
-      if (cell) div.style.color = `var(--${cell.toLowerCase()})`;
+
+      if (cell) {
+        div.style.color = `var(--${cell.toLowerCase()})`;
+      }
+
+      if (
+        lastMove &&
+        lastMove.row === r &&
+        lastMove.col === c
+      ) {
+        div.classList.add('last-move');
+      }
 
       div.onclick = () => {
-        if (!onlineGameEnded && currentRoom && mySymbol === currentTurn && !cell) {
-          socket.emit('makeMove', { roomCode: currentRoom, row: r, col: c });
+        if (
+          !onlineGameEnded &&
+          currentRoom &&
+          mySymbol === currentTurn &&
+          !cell
+        ) {
+          socket.emit('makeMove', {
+            roomCode: currentRoom,
+            row: r,
+            col: c
+          });
         }
       };
+
       boardDiv.appendChild(div);
     });
   });
