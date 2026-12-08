@@ -47,7 +47,8 @@ function startTimer(code) {
       io.to(code).emit('gameOver', {
         winner,
         reason: `Player ${loser} timed out. Player ${winner} wins!`,
-        board: r.board
+        board: r.board,
+        lastMove: r.lastMove
       });
       delete rooms[code];
     } else {
@@ -100,7 +101,8 @@ io.on('connection', socket => {
         spectators: [],
         turn: 'X',
         turnDeadline: null,
-        timerInterval: null
+        timerInterval: null,
+        lastMove: null
       };
     }
 
@@ -155,13 +157,15 @@ io.on('connection', socket => {
     if (!player || player.symbol !== r.turn || r.board[row][col]) return;
 
     r.board[row][col] = player.symbol;
+    r.lastMove = { row, col };
 
     if (checkWin(r.board, row, col, player.symbol)) {
       clearTimer(r);
       io.to(roomCode).emit('gameOver', {
         winner: player.symbol,
         reason: `Player ${player.symbol} wins!`,
-        board: r.board
+        board: r.board,
+        lastMove: r.lastMove
       });
       delete rooms[roomCode];
     } else {
@@ -172,7 +176,8 @@ io.on('connection', socket => {
         players: r.players,
         spectatorCount: r.spectators.length,
         turn: r.turn,
-        remainingMs: TURN_TIME
+        remainingMs: TURN_TIME,
+        lastMove: r.lastMove
       });
     }
   });
@@ -189,7 +194,8 @@ io.on('connection', socket => {
     io.to(code).emit('gameOver', {
       winner,
       reason: `Player ${player.symbol} resigned. Player ${winner} wins!`,
-      board: r.board
+      board: r.board,
+      lastMove: r.lastMove
     });
     delete rooms[code];
   });
@@ -208,7 +214,8 @@ io.on('connection', socket => {
       io.to(roomCode).emit('gameOver', {
         winner: 'Draw',
         reason: 'Match ended in a Draw by agreement!',
-        board: r.board
+        board: r.board,
+        lastMove: r.lastMove
       });
       delete rooms[roomCode];
     } else {
@@ -240,7 +247,8 @@ io.on('connection', socket => {
           io.to(code).emit('gameOver', {
             winner,
             reason: `Player ${loser} disconnected. Player ${winner} wins!`,
-            board: r.board
+            board: r.board,
+            lastMove: r.lastMove
           });
         }
         delete rooms[code];
