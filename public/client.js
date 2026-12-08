@@ -148,7 +148,7 @@ function renderClock() {
   $('timerLabelBottom').innerText = isSpec ? 'Player X' : 'You';
 
   const bBox = $('myTimerBox');
-  const tBox = $('oppTimerBox';
+  const tBox = $('oppTimerBox');
 
   if (onlineGameEnded || !localDeadline || !activeTurnSymbol) {
     bBox.className = tBox.className = 'timer-box';
