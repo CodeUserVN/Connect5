@@ -140,6 +140,7 @@ function checkWinCondition(board, r, c, sym) {
 
 function renderClock() {
   if (currentMode !== 'online') return;
+
   const isSpec = !mySymbol;
   const bottomSymbol = isSpec ? 'X' : mySymbol;
 
@@ -147,20 +148,24 @@ function renderClock() {
   $('timerLabelBottom').innerText = isSpec ? 'Player X' : 'You';
 
   const bBox = $('myTimerBox');
-  const tBox = $('oppTimerBox');
+  const tBox = $('oppTimerBox';
 
   if (onlineGameEnded || !localDeadline || !activeTurnSymbol) {
     bBox.className = tBox.className = 'timer-box';
     return;
   }
 
-  const secs = Math.ceil(Math.max(0, localDeadline - Date.now()) / 1000);
+  const secs = Math.ceil(
+    Math.max(0, localDeadline - Date.now()) / 1000
+  );
+
   const isMyTurn = activeTurnSymbol === bottomSymbol;
 
-  $('myTime').innerText = `${isMyTurn ? secs : 20}s`;
-  $('oppTime').innerText = `${!isMyTurn ? secs : 20}s`;
+  $('myTime').innerText = `${isMyTurn ? secs : 30}s`;
+  $('oppTime').innerText = `${!isMyTurn ? secs : 30}s`;
 
   bBox.className = `timer-box ${isMyTurn ? 'active-timer' : ''} ${isMyTurn && secs <= 5 ? 'low-time' : ''}`;
+
   tBox.className = `timer-box ${!isMyTurn ? 'active-timer' : ''} ${!isMyTurn && secs <= 5 ? 'low-time' : ''}`;
 }
 
