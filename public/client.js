@@ -242,6 +242,7 @@ function resetReplayUI() {
   replayIndex = 0;
   $('replayControls').style.display = 'none';
   $('replayBtn').style.display = 'none';
+  $('replayDownloadBtn').style.display = 'none';
   $('replayBtn').innerText = 'Replay';
 }
 
@@ -258,6 +259,7 @@ function toggleReplay() {
 
   resetReplayUI();
   $('replayBtn').style.display = 'inline-block';
+  $('replayDownloadBtn').style.display = mySymbol ? 'inline-block' : 'none';
   renderOnlineBoard(
     replayMovesToBoard(onlineMoves.length, onlineMoves),
     null,
@@ -302,6 +304,164 @@ function playReplayOne() {
 
 function skipReplayToEnd() {
   setReplayPosition(replayMoves.length);
+}
+
+function drawReplayFrame(context, canvas, moves, moveCount) {
+  const styles = getComputedStyle(document.body);
+  const background = styles.getPropertyValue('--bg').trim();
+  const textColor = styles.getPropertyValue('--text').trim();
+  const borderColor = styles.getPropertyValue('--border').trim();
+  const xColor = styles.getPropertyValue('--x').trim();
+  const oColor = styles.getPropertyValue('--o').trim();
+  const cellSize = 38;
+  const boardX = 70;
+  const boardY = 90;
+  const boardWidth = BOARD_SIZE * cellSize;
+  const board = replayMovesToBoard(moveCount, moves);
+  const lastMove = moves[moveCount - 1];
+
+  context.fillStyle = background;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = textColor;
+  context.font = 'bold 30px sans-serif';
+  context.textAlign = 'center';
+  context.fillText('Connect 5 Replay', canvas.width / 2, 48);
+
+  context.fillStyle = background;
+  context.fillRect(boardX, boardY, boardWidth, boardWidth);
+  if (lastMove) {
+    context.fillStyle = 'rgba(255, 215, 0, 0.24)';
+    context.fillRect(
+      boardX + lastMove.col * cellSize,
+      boardY + lastMove.row * cellSize,
+      cellSize,
+      cellSize
+    );
+  }
+
+  context.strokeStyle = borderColor;
+  context.lineWidth = 1;
+  context.beginPath();
+  for (let i = 0; i <= BOARD_SIZE; i++) {
+    const offset = i * cellSize + 0.5;
+    context.moveTo(boardX + offset, boardY);
+    context.lineTo(boardX + offset, boardY + boardWidth);
+    context.moveTo(boardX, boardY + offset);
+    context.lineTo(boardX + boardWidth, boardY + offset);
+  }
+  context.stroke();
+
+  context.font = 'bold 25px sans-serif';
+  context.textBaseline = 'middle';
+  board.forEach((row, r) => {
+    row.forEach((symbol, c) => {
+      if (!symbol) return;
+      context.fillStyle = symbol === 'X' ? xColor : oColor;
+      context.fillText(
+        symbol,
+        boardX + c * cellSize + cellSize / 2,
+        boardY + r * cellSize + cellSize / 2
+      );
+    });
+  });
+
+  context.fillStyle = textColor;
+  context.font = '16px sans-serif';
+  context.textBaseline = 'alphabetic';
+  context.fillText(`Move ${moveCount} / ${moves.length}`, canvas.width / 2, 885);
+  context.fillText(onlineGameResultText, canvas.width / 2, 912);
+}
+
+function waitForVideoFrame() {
+  return new Promise(resolve => setTimeout(resolve, 1000));
+}
+
+async function downloadReplayVideo() {
+  const downloadButton = $('replayDownloadBtn');
+  downloadButton.disabled = true;
+  downloadButton.innerText = 'Preparing Video...';
+
+  let stream;
+  let recorder;
+  try {
+    if (
+      typeof MediaRecorder === 'undefined' ||
+      typeof HTMLCanvasElement === 'undefined' ||
+      typeof HTMLCanvasElement.prototype.captureStream !== 'function'
+    ) {
+      throw new Error('Video recording is not supported by this browser.');
+    }
+
+    const mimeType = [
+      'video/mp4',
+      'video/webm;codecs=vp9',
+      'video/webm;codecs=vp8',
+      'video/webm'
+    ].find(type => MediaRecorder.isTypeSupported(type));
+
+    if (!mimeType) {
+      throw new Error('This browser cannot record MP4 or WebM video.');
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 900;
+    canvas.height = 930;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Could not create the replay video canvas.');
+
+    const moves = onlineMoves.slice();
+    stream = canvas.captureStream(30);
+    recorder = new MediaRecorder(stream, {
+      mimeType,
+      videoBitsPerSecond: 2500000
+    });
+
+    const chunks = [];
+    const recordingFinished = new Promise((resolve, reject) => {
+      recorder.ondataavailable = event => {
+        if (event.data.size) chunks.push(event.data);
+      };
+      recorder.onerror = event => {
+        reject(event.error || new Error('Video recording failed.'));
+      };
+      recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
+    });
+    recordingFinished.catch(() => {});
+
+    recorder.start(250);
+    try {
+      for (let moveCount = 0; moveCount <= moves.length; moveCount++) {
+        drawReplayFrame(context, canvas, moves, moveCount);
+        await waitForVideoFrame();
+      }
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      recorder.stop();
+    } catch (error) {
+      if (recorder.state === 'recording') recorder.stop();
+      await recordingFinished.catch(() => {});
+      throw error;
+    }
+
+    const video = await recordingFinished;
+    if (!video.size) throw new Error('The browser produced an empty video.');
+
+    const isMp4 = mimeType.startsWith('video/mp4');
+    const extension = isMp4 ? 'mp4' : 'webm';
+    const downloadLink = document.createElement('a');
+    downloadLink.href = URL.createObjectURL(video);
+    downloadLink.download = `connect5-replay-${Date.now()}.${extension}`;
+    downloadLink.click();
+    setTimeout(() => URL.revokeObjectURL(downloadLink.href), 1000);
+    $('status').innerText = isMp4
+      ? 'MP4 replay downloaded.'
+      : 'MP4 recording is unavailable in this browser; downloaded a WebM video instead.';
+  } catch (error) {
+    $('status').innerText = error.message || 'Could not download the replay video.';
+  } finally {
+    if (stream) stream.getTracks().forEach(track => track.stop());
+    downloadButton.disabled = false;
+    downloadButton.innerText = 'Download Video';
+  }
 }
 
 function toggleReplayPlayback() {
@@ -523,6 +683,7 @@ socket.on('gameOver', ({ reason, board, lastMove, moves }) => {
   $('drawPrompt').style.display = 'none';
   $('resignBtn').style.display = 'none';
   $('replayBtn').style.display = mySymbol ? 'inline-block' : 'none';
+  $('replayDownloadBtn').style.display = mySymbol ? 'inline-block' : 'none';
   $('drawBtn').style.display = 'none';
   $('resignBtn').disabled = $('drawBtn').disabled = true;
 
