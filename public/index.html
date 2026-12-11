@@ -68,11 +68,19 @@
       <div id="matchActions">
         <div id="resignArea">
           <button id="resignBtn" class="danger-btn" onclick="askResign()">Resign</button>
+          <button id="replayBtn" onclick="toggleReplay()" style="display:none;">Replay</button>
           <div id="resignConfirmBox" style="display: none;">
             <span class="confirm-text">Sure?</span>
             <button class="danger-btn" onclick="confirmResign()">Yes</button>
             <button onclick="cancelResign()">No</button>
           </div>
+        </div>
+        <div id="replayControls" style="display:none;">
+          <button title="Undo to start" onclick="undoReplayToStart()">&lt;&lt;</button>
+          <button title="Undo one move" onclick="undoReplayOne()">&lt;</button>
+          <button title="Play one move" onclick="playReplayOne()">&gt;</button>
+          <button title="Skip to end" onclick="skipReplayToEnd()">&gt;&gt;</button>
+          <button id="replayPlayBtn" title="Play one move every second" onclick="toggleReplayPlayback()">▶</button>
         </div>
         <button id="drawBtn" onclick="offerDraw()">Offer Draw</button>
         <button id="localRestartBtn" onclick="startLocalGame()" style="display:none;">Restart</button>
