@@ -200,3 +200,6 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   border: 3px solid #f59e0b;
   z-index: 2;
 }
+
+.cell.winning-cell-inner-left { border-left-width: 0; }
+.cell.winning-cell-inner-top { border-top-width: 0; }
