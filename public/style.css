@@ -194,3 +194,9 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
     background: rgba(255, 215, 0, 0.15);
     z-index: 1;
 }
+
+.cell.winning-cell {
+  box-shadow: inset 0 0 0 3px #22c55e;
+  position: relative;
+  z-index: 2;
+}
