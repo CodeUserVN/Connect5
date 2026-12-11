@@ -15,6 +15,12 @@ let onlineGameEnded = false;
 let localDeadline = null;
 let activeTurnSymbol = null;
 let onlineLastMove = null;
+let onlineMoves = [];
+let onlineGameResultText = '';
+let replayMode = false;
+let replayMoves = [];
+let replayIndex = 0;
+let replayInterval = null;
 
 if (localStorage.getItem('theme') === 'dark') {
   document.body.classList.add('dark');
@@ -58,6 +64,7 @@ function setMode(mode) {
 }
 
 function backToMenu() {
+  resetReplayUI();
   if (currentMode === 'online' && currentRoom) {
     socket.emit('cancelWait', currentRoom);
   }
@@ -220,16 +227,115 @@ function resetResignUI() {
   $('resignConfirmBox').style.display = 'none';
 }
 
+function stopReplayPlayback() {
+  if (replayInterval) {
+    clearInterval(replayInterval);
+    replayInterval = null;
+  }
+  $('replayPlayBtn').innerText = '▶';
+}
+
+function resetReplayUI() {
+  stopReplayPlayback();
+  replayMode = false;
+  replayMoves = [];
+  replayIndex = 0;
+  $('replayControls').style.display = 'none';
+  $('replayBtn').style.display = 'none';
+  $('replayBtn').innerText = 'Replay';
+}
+
+function toggleReplay() {
+  if (!replayMode) {
+    replayMode = true;
+    replayMoves = onlineMoves.slice();
+    replayIndex = 0;
+    $('replayBtn').innerText = 'Exit Replay';
+    $('replayControls').style.display = 'flex';
+    renderReplayBoard();
+    return;
+  }
+
+  resetReplayUI();
+  $('replayBtn').style.display = 'inline-block';
+  renderOnlineBoard(
+    replayMovesToBoard(onlineMoves.length, onlineMoves),
+    null,
+    onlineLastMove
+  );
+  $('status').innerText = onlineGameResultText;
+}
+
+function replayMovesToBoard(moveCount, moves = replayMoves) {
+  const board = Array(BOARD_SIZE).fill(null).map(() => Array(BOARD_SIZE).fill(null));
+  moves.slice(0, moveCount).forEach(({ row, col, symbol }) => {
+    board[row][col] = symbol;
+  });
+  return board;
+}
+
+function renderReplayBoard() {
+  const moves = replayMoves.slice(0, replayIndex);
+  const lastMove = moves.length ? moves[moves.length - 1] : null;
+  renderOnlineBoard(replayMovesToBoard(replayIndex), null, lastMove);
+  $('status').innerText = `Replay: ${replayIndex} / ${replayMoves.length} moves`;
+}
+
+function setReplayPosition(position) {
+  if (!replayMode) return;
+  stopReplayPlayback();
+  replayIndex = Math.max(0, Math.min(replayMoves.length, position));
+  renderReplayBoard();
+}
+
+function undoReplayToStart() {
+  setReplayPosition(0);
+}
+
+function undoReplayOne() {
+  setReplayPosition(replayIndex - 1);
+}
+
+function playReplayOne() {
+  setReplayPosition(replayIndex + 1);
+}
+
+function skipReplayToEnd() {
+  setReplayPosition(replayMoves.length);
+}
+
+function toggleReplayPlayback() {
+  if (!replayMode) return;
+  if (replayInterval) {
+    stopReplayPlayback();
+    return;
+  }
+  if (replayIndex >= replayMoves.length) return;
+
+  $('replayPlayBtn').innerText = '❚❚';
+  replayInterval = setInterval(() => {
+    replayIndex++;
+    renderReplayBoard();
+    if (replayIndex >= replayMoves.length) {
+      stopReplayPlayback();
+    }
+  }, 1000);
+}
+
 function joinOnline() {
+  resetReplayUI();
   pendingSpectateRoom = '';
   onlineGameEnded = false;
   localDeadline = activeTurnSymbol = null;
   onlineLastMove = null;
+  onlineMoves = [];
+  onlineGameResultText = '';
 
   resetResignUI();
   $('spectatePrompt').style.display = 'none';
   $('drawPrompt').style.display = 'none';
   $('drawBtn').disabled = false;
+  $('drawBtn').style.display = 'inline-block';
   $('drawBtn').innerText = 'Offer Draw';
   $('resignBtn').disabled = false;
   $('spectatorCount').innerText = '0';
@@ -246,6 +352,10 @@ function confirmSpectate(accepted) {
   if (accepted && pendingSpectateRoom) {
     currentRoom = pendingSpectateRoom;
     onlineLastMove = null;
+    onlineMoves = [];
+    onlineGameEnded = false;
+    onlineGameResultText = '';
+    resetReplayUI();
     socket.emit('joinRoom', {
       roomCode: currentRoom,
       asSpectator: true
@@ -395,18 +505,25 @@ socket.on('gameState', room => {
   $('status').innerText = `You: ${mySymbol || 'Spectator'} | Turn: ${room.turn}`;
 
   onlineLastMove = room.lastMove || null;
+  onlineMoves = room.moves || onlineMoves;
   renderOnlineBoard(room.board, room.turn, onlineLastMove);
 });
 
-socket.on('gameOver', ({ reason, board, lastMove }) => {
+socket.on('gameOver', ({ reason, board, lastMove, moves }) => {
   if (currentMode !== 'online') return;
 
+  resetReplayUI();
   onlineGameEnded = true;
   localDeadline = activeTurnSymbol = null;
   onlineLastMove = lastMove || onlineLastMove;
+  onlineMoves = moves || onlineMoves;
+  onlineGameResultText = reason;
 
   resetResignUI();
   $('drawPrompt').style.display = 'none';
+  $('resignBtn').style.display = 'none';
+  $('replayBtn').style.display = mySymbol ? 'inline-block' : 'none';
+  $('drawBtn').style.display = 'none';
   $('resignBtn').disabled = $('drawBtn').disabled = true;
 
   renderClock();
