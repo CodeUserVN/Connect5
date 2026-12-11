@@ -704,6 +704,9 @@ socket.on('gameOver', ({ reason, board, lastMove, moves, winningCells }) => {
 
 function renderOnlineBoard(board, currentTurn, lastMove = null, winningCells = []) {
   const boardDiv = $('board');
+  const winningCellKeys = new Set(
+    winningCells.map(({ row, col }) => `${row},${col}`)
+  );
   boardDiv.innerHTML = '';
 
   board.forEach((row, r) => {
@@ -724,8 +727,14 @@ function renderOnlineBoard(board, currentTurn, lastMove = null, winningCells = [
         div.classList.add('last-move');
       }
 
-      if (winningCells.some(cell => cell.row === r && cell.col === c)) {
+      if (winningCellKeys.has(`${r},${c}`)) {
         div.classList.add('winning-cell');
+        if (winningCellKeys.has(`${r},${c - 1}`)) {
+          div.classList.add('winning-cell-inner-left');
+        }
+        if (winningCellKeys.has(`${r - 1},${c}`)) {
+          div.classList.add('winning-cell-inner-top');
+        }
       }
 
       div.onclick = () => {
