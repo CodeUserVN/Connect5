@@ -48,7 +48,8 @@ function startTimer(code) {
         winner,
         reason: `Player ${loser} timed out. Player ${winner} wins!`,
         board: r.board,
-        lastMove: r.lastMove
+        lastMove: r.lastMove,
+        moves: r.moves
       });
       delete rooms[code];
     } else {
@@ -102,7 +103,8 @@ io.on('connection', socket => {
         turn: 'X',
         turnDeadline: null,
         timerInterval: null,
-        lastMove: null
+        lastMove: null,
+        moves: []
       };
     }
 
@@ -133,7 +135,8 @@ io.on('connection', socket => {
       players: r.players,
       spectatorCount: r.spectators.length,
       turn: r.turn,
-      remainingMs: r.turnDeadline ? Math.max(0, r.turnDeadline - Date.now()) : TURN_TIME
+      remainingMs: r.turnDeadline ? Math.max(0, r.turnDeadline - Date.now()) : TURN_TIME,
+      moves: r.moves
     });
     io.to(code).emit('pingUpdate', r.players);
     io.to(code).emit('spectatorUpdate', r.spectators.length);
@@ -158,6 +161,7 @@ io.on('connection', socket => {
 
     r.board[row][col] = player.symbol;
     r.lastMove = { row, col };
+    r.moves.push({ row, col, symbol: player.symbol });
 
     if (checkWin(r.board, row, col, player.symbol)) {
       clearTimer(r);
@@ -165,7 +169,8 @@ io.on('connection', socket => {
         winner: player.symbol,
         reason: `Player ${player.symbol} wins!`,
         board: r.board,
-        lastMove: r.lastMove
+        lastMove: r.lastMove,
+        moves: r.moves
       });
       delete rooms[roomCode];
     } else {
@@ -177,7 +182,8 @@ io.on('connection', socket => {
         spectatorCount: r.spectators.length,
         turn: r.turn,
         remainingMs: TURN_TIME,
-        lastMove: r.lastMove
+        lastMove: r.lastMove,
+        moves: r.moves
       });
     }
   });
@@ -195,7 +201,8 @@ io.on('connection', socket => {
       winner,
       reason: `Player ${player.symbol} resigned. Player ${winner} wins!`,
       board: r.board,
-      lastMove: r.lastMove
+      lastMove: r.lastMove,
+      moves: r.moves
     });
     delete rooms[code];
   });
@@ -215,7 +222,8 @@ io.on('connection', socket => {
         winner: 'Draw',
         reason: 'Match ended in a Draw by agreement!',
         board: r.board,
-        lastMove: r.lastMove
+        lastMove: r.lastMove,
+        moves: r.moves
       });
       delete rooms[roomCode];
     } else {
@@ -248,7 +256,8 @@ io.on('connection', socket => {
             winner,
             reason: `Player ${loser} disconnected. Player ${winner} wins!`,
             board: r.board,
-            lastMove: r.lastMove
+            lastMove: r.lastMove,
+            moves: r.moves
           });
         }
         delete rooms[code];
