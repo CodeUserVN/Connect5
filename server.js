@@ -58,21 +58,29 @@ function startTimer(code) {
   }, 200);
 }
 
-function checkWin(board, r, c, sym) {
+function findWinningCells(board, r, c, sym) {
   const directions = [[0, 1], [1, 0], [1, 1], [1, -1]];
-  return directions.some(([dr, dc]) => {
-    let count = 1;
-    for (const step of [1, -1]) {
-      let nr = r + dr * step;
-      let nc = c + dc * step;
-      while (nr >= 0 && nr < BOARD_SIZE && nc >= 0 && nc < BOARD_SIZE && board[nr][nc] === sym) {
-        count++;
-        nr += dr * step;
-        nc += dc * step;
+  for (const [dr, dc] of directions) {
+    for (let start = -4; start <= 0; start++) {
+      const cells = [];
+      for (let offset = 0; offset < 5; offset++) {
+        const row = r + (start + offset) * dr;
+        const col = c + (start + offset) * dc;
+        if (
+          row < 0 ||
+          row >= BOARD_SIZE ||
+          col < 0 ||
+          col >= BOARD_SIZE ||
+          board[row][col] !== sym
+        ) {
+          break;
+        }
+        cells.push({ row, col });
       }
+      if (cells.length === 5) return cells;
     }
-    return count >= 5;
-  });
+  }
+  return [];
 }
 
 io.on('connection', socket => {
@@ -163,14 +171,16 @@ io.on('connection', socket => {
     r.lastMove = { row, col };
     r.moves.push({ row, col, symbol: player.symbol });
 
-    if (checkWin(r.board, row, col, player.symbol)) {
+    const winningCells = findWinningCells(r.board, row, col, player.symbol);
+    if (winningCells.length) {
       clearTimer(r);
       io.to(roomCode).emit('gameOver', {
         winner: player.symbol,
         reason: `Player ${player.symbol} wins!`,
         board: r.board,
         lastMove: r.lastMove,
-        moves: r.moves
+        moves: r.moves,
+        winningCells
       });
       delete rooms[roomCode];
     } else {
