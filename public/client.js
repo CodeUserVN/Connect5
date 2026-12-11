@@ -15,6 +15,7 @@ let onlineGameEnded = false;
 let localDeadline = null;
 let activeTurnSymbol = null;
 let onlineLastMove = null;
+let onlineWinningCells = [];
 let onlineMoves = [];
 let onlineGameResultText = '';
 let replayMode = false;
@@ -73,6 +74,7 @@ function backToMenu() {
   mySymbol = '';
   localLastMove = null;
   onlineLastMove = null;
+  onlineWinningCells = [];
   $('modeSelect').style.display = 'flex';
   $('controls').style.display = 'none';
   $('pingBar').style.display = 'none';
@@ -263,7 +265,8 @@ function toggleReplay() {
   renderOnlineBoard(
     replayMovesToBoard(onlineMoves.length, onlineMoves),
     null,
-    onlineLastMove
+    onlineLastMove,
+    onlineWinningCells
   );
   $('status').innerText = onlineGameResultText;
 }
@@ -279,7 +282,8 @@ function replayMovesToBoard(moveCount, moves = replayMoves) {
 function renderReplayBoard() {
   const moves = replayMoves.slice(0, replayIndex);
   const lastMove = moves.length ? moves[moves.length - 1] : null;
-  renderOnlineBoard(replayMovesToBoard(replayIndex), null, lastMove);
+  const winningCells = replayIndex === replayMoves.length ? onlineWinningCells : [];
+  renderOnlineBoard(replayMovesToBoard(replayIndex), null, lastMove, winningCells);
   $('status').innerText = `Replay: ${replayIndex} / ${replayMoves.length} moves`;
 }
 
@@ -306,29 +310,21 @@ function skipReplayToEnd() {
   setReplayPosition(replayMoves.length);
 }
 
-function drawReplayFrame(context, canvas, moves, moveCount) {
+function drawReplayFrame(context, canvas, moves, moveCount, winningCells = []) {
   const styles = getComputedStyle(document.body);
   const background = styles.getPropertyValue('--bg').trim();
-  const textColor = styles.getPropertyValue('--text').trim();
   const borderColor = styles.getPropertyValue('--border').trim();
   const xColor = styles.getPropertyValue('--x').trim();
   const oColor = styles.getPropertyValue('--o').trim();
   const cellSize = 38;
-  const boardX = 70;
-  const boardY = 90;
+  const boardX = 1;
+  const boardY = 1;
   const boardWidth = BOARD_SIZE * cellSize;
   const board = replayMovesToBoard(moveCount, moves);
   const lastMove = moves[moveCount - 1];
 
   context.fillStyle = background;
   context.fillRect(0, 0, canvas.width, canvas.height);
-  context.fillStyle = textColor;
-  context.font = 'bold 30px sans-serif';
-  context.textAlign = 'center';
-  context.fillText('Connect 5 Replay', canvas.width / 2, 48);
-
-  context.fillStyle = background;
-  context.fillRect(boardX, boardY, boardWidth, boardWidth);
   if (lastMove) {
     context.fillStyle = 'rgba(255, 215, 0, 0.24)';
     context.fillRect(
@@ -351,7 +347,21 @@ function drawReplayFrame(context, canvas, moves, moveCount) {
   }
   context.stroke();
 
+  if (moveCount === moves.length) {
+    context.strokeStyle = '#f59e0b';
+    context.lineWidth = 4;
+    winningCells.forEach(({ row, col }) => {
+      context.strokeRect(
+        boardX + col * cellSize + 2,
+        boardY + row * cellSize + 2,
+        cellSize - 4,
+        cellSize - 4
+      );
+    });
+  }
+
   context.font = 'bold 25px sans-serif';
+  context.textAlign = 'center';
   context.textBaseline = 'middle';
   board.forEach((row, r) => {
     row.forEach((symbol, c) => {
@@ -365,11 +375,6 @@ function drawReplayFrame(context, canvas, moves, moveCount) {
     });
   });
 
-  context.fillStyle = textColor;
-  context.font = '16px sans-serif';
-  context.textBaseline = 'alphabetic';
-  context.fillText(`Move ${moveCount} / ${moves.length}`, canvas.width / 2, 885);
-  context.fillText(onlineGameResultText, canvas.width / 2, 912);
 }
 
 function waitForVideoFrame() {
@@ -404,8 +409,8 @@ async function downloadReplayVideo() {
     }
 
     const canvas = document.createElement('canvas');
-    canvas.width = 900;
-    canvas.height = 930;
+    canvas.width = BOARD_SIZE * 38 + 2;
+    canvas.height = BOARD_SIZE * 38 + 2;
     const context = canvas.getContext('2d');
     if (!context) throw new Error('Could not create the replay video canvas.');
 
@@ -431,7 +436,7 @@ async function downloadReplayVideo() {
     recorder.start(250);
     try {
       for (let moveCount = 0; moveCount <= moves.length; moveCount++) {
-        drawReplayFrame(context, canvas, moves, moveCount);
+        drawReplayFrame(context, canvas, moves, moveCount, onlineWinningCells);
         await waitForVideoFrame();
       }
       await new Promise(resolve => setTimeout(resolve, 1500));
@@ -488,6 +493,7 @@ function joinOnline() {
   onlineGameEnded = false;
   localDeadline = activeTurnSymbol = null;
   onlineLastMove = null;
+  onlineWinningCells = [];
   onlineMoves = [];
   onlineGameResultText = '';
 
@@ -512,6 +518,7 @@ function confirmSpectate(accepted) {
   if (accepted && pendingSpectateRoom) {
     currentRoom = pendingSpectateRoom;
     onlineLastMove = null;
+    onlineWinningCells = [];
     onlineMoves = [];
     onlineGameEnded = false;
     onlineGameResultText = '';
@@ -665,17 +672,19 @@ socket.on('gameState', room => {
   $('status').innerText = `You: ${mySymbol || 'Spectator'} | Turn: ${room.turn}`;
 
   onlineLastMove = room.lastMove || null;
+  onlineWinningCells = [];
   onlineMoves = room.moves || onlineMoves;
   renderOnlineBoard(room.board, room.turn, onlineLastMove);
 });
 
-socket.on('gameOver', ({ reason, board, lastMove, moves }) => {
+socket.on('gameOver', ({ reason, board, lastMove, moves, winningCells }) => {
   if (currentMode !== 'online') return;
 
   resetReplayUI();
   onlineGameEnded = true;
   localDeadline = activeTurnSymbol = null;
   onlineLastMove = lastMove || onlineLastMove;
+  onlineWinningCells = winningCells || [];
   onlineMoves = moves || onlineMoves;
   onlineGameResultText = reason;
 
@@ -688,12 +697,12 @@ socket.on('gameOver', ({ reason, board, lastMove, moves }) => {
   $('resignBtn').disabled = $('drawBtn').disabled = true;
 
   renderClock();
-  renderOnlineBoard(board, null, onlineLastMove);
+  renderOnlineBoard(board, null, onlineLastMove, onlineWinningCells);
 
   $('status').innerText = reason;
 });
 
-function renderOnlineBoard(board, currentTurn, lastMove = null) {
+function renderOnlineBoard(board, currentTurn, lastMove = null, winningCells = []) {
   const boardDiv = $('board');
   boardDiv.innerHTML = '';
 
@@ -713,6 +722,10 @@ function renderOnlineBoard(board, currentTurn, lastMove = null) {
         lastMove.col === c
       ) {
         div.classList.add('last-move');
+      }
+
+      if (winningCells.some(cell => cell.row === r && cell.col === c)) {
+        div.classList.add('winning-cell');
       }
 
       div.onclick = () => {
