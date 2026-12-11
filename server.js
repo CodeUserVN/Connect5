@@ -1,736 +1,278 @@
-const socket = io();
-const $ = id => document.getElementById(id);
+const express = require('express');
+const http = require('http');
+const { Server } = require('socket.io');
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server);
 
 const BOARD_SIZE = 20;
-let currentMode = '';
-let localBoard = Array(BOARD_SIZE).fill(null).map(() => Array(BOARD_SIZE).fill(null));
-let localTurn = 'X';
-let localGameEnded = false;
-let localLastMove = null;
+const TURN_TIME = 30000;
+const rooms = {};
 
-let currentRoom = '';
-let pendingSpectateRoom = '';
-let mySymbol = '';
-let onlineGameEnded = false;
-let localDeadline = null;
-let activeTurnSymbol = null;
-let onlineLastMove = null;
-let onlineMoves = [];
-let onlineGameResultText = '';
-let replayMode = false;
-let replayMoves = [];
-let replayIndex = 0;
-let replayInterval = null;
+app.use(express.static('public'));
 
-if (localStorage.getItem('theme') === 'dark') {
-  document.body.classList.add('dark');
-  $('themeBtn').innerText = '☀️ Light Mode';
-}
-
-function toggleTheme() {
-  const isDark = document.body.classList.toggle('dark');
-  localStorage.setItem('theme', isDark ? 'dark' : 'light');
-  $('themeBtn').innerText = isDark ? '☀️ Light Mode' : '🌙 Dark Mode';
-}
-
-function setMode(mode) {
-  currentMode = mode;
-  $('modeSelect').style.display = 'none';
-  $('controls').style.display = 'flex';
-
-  if (mode === 'local') {
-    $('pingBar').style.display = 'none';
-    $('roomInput').style.display = 'none';
-    $('joinOnlineBtn').style.display = 'none';
-    $('timerPanel').style.display = 'none';
-    $('matchActions').style.display = 'flex';
-    $('resignArea').style.display = 'none';
-    $('drawBtn').style.display = 'none';
-    $('localRestartBtn').style.display = 'inline-block';
-    startLocalGame();
-  } else {
-    $('pingBar').style.display = 'flex';
-    $('roomInput').style.display = 'inline-block';
-    $('joinOnlineBtn').style.display = 'inline-block';
-    $('timerPanel').style.display = 'flex';
-    $('matchActions').style.display = 'flex';
-    $('resignArea').style.display = 'flex';
-    $('resignBtn').style.display = 'inline-block';
-    $('drawBtn').style.display = 'inline-block';
-    $('localRestartBtn').style.display = 'none';
-    $('gameArea').style.display = 'none';
-    $('status').innerText = 'Enter a room code or click Join Online Game to create one';
+function generateCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const code = Array.from({ length: 6 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+    if (!rooms[code]) return code;
   }
 }
 
-function backToMenu() {
-  resetReplayUI();
-  if (currentMode === 'online' && currentRoom) {
-    socket.emit('cancelWait', currentRoom);
+function clearTimer(room) {
+  if (room?.timerInterval) {
+    clearInterval(room.timerInterval);
+    room.timerInterval = null;
   }
-  currentMode = '';
-  currentRoom = '';
-  mySymbol = '';
-  localLastMove = null;
-  onlineLastMove = null;
-  $('modeSelect').style.display = 'flex';
-  $('controls').style.display = 'none';
-  $('pingBar').style.display = 'none';
-  $('gameArea').style.display = 'none';
-  $('waitScreen').style.display = 'none';
-  $('spectatePrompt').style.display = 'none';
-  $('status').innerText = 'Select a game mode above';
 }
 
-function startLocalGame() {
-  localBoard = Array(BOARD_SIZE).fill(null).map(() => Array(BOARD_SIZE).fill(null));
-  localTurn = 'X';
-  localGameEnded = false;
-  localLastMove = null;
-  $('status').innerText = "Player X's Turn";
-  $('gameArea').style.display = 'flex';
-  renderLocalBoard();
+function startTimer(code) {
+  const room = rooms[code];
+  if (!room) return;
+
+  clearTimer(room);
+  room.turnDeadline = Date.now() + TURN_TIME;
+  io.to(code).emit('timerUpdate', { remainingMs: TURN_TIME, turn: room.turn });
+
+  room.timerInterval = setInterval(() => {
+    const r = rooms[code];
+    if (!r || r.players.length < 2) return clearTimer(r);
+
+    const remainingMs = Math.max(0, r.turnDeadline - Date.now());
+    if (remainingMs === 0) {
+      clearTimer(r);
+      const loser = r.turn;
+      const winner = loser === 'X' ? 'O' : 'X';
+      io.to(code).emit('gameOver', {
+        winner,
+        reason: `Player ${loser} timed out. Player ${winner} wins!`,
+        board: r.board,
+        lastMove: r.lastMove,
+        moves: r.moves
+      });
+      delete rooms[code];
+    } else {
+      io.to(code).emit('timerUpdate', { remainingMs, turn: r.turn });
+    }
+  }, 200);
 }
 
-function makeLocalMove(r, c) {
-  if (localGameEnded || localBoard[r][c]) return;
-
-  localBoard[r][c] = localTurn;
-  localLastMove = { row: r, col: c };
-
-  if (checkWinCondition(localBoard, r, c, localTurn)) {
-    localGameEnded = true;
-    $('status').innerText = `Player ${localTurn} Wins! 🎉`;
-    renderLocalBoard();
-    return;
-  }
-
-  if (localBoard.every(row => row.every(cell => cell !== null))) {
-    localGameEnded = true;
-    $('status').innerText = "It's a Draw! 🤝";
-    renderLocalBoard();
-    return;
-  }
-
-  localTurn = localTurn === 'X' ? 'O' : 'X';
-  $('status').innerText = `Player ${localTurn}'s Turn`;
-  renderLocalBoard();
-}
-
-function renderLocalBoard() {
-  const boardDiv = $('board');
-  boardDiv.innerHTML = '';
-
-  localBoard.forEach((row, r) => {
-    row.forEach((cell, c) => {
-      const div = document.createElement('div');
-      div.className = 'cell';
-      div.innerText = cell || '';
-
-      if (cell === 'X') div.style.color = 'var(--x)';
-      if (cell === 'O') div.style.color = 'var(--o)';
-
-      if (
-        localLastMove &&
-        localLastMove.row === r &&
-        localLastMove.col === c
-      ) {
-        div.classList.add('last-move');
-      }
-
-      div.onclick = () => makeLocalMove(r, c);
-      boardDiv.appendChild(div);
-    });
-  });
-}
-
-function checkWinCondition(board, r, c, sym) {
+function checkWin(board, r, c, sym) {
   const directions = [[0, 1], [1, 0], [1, 1], [1, -1]];
-
   return directions.some(([dr, dc]) => {
     let count = 1;
-
     for (const step of [1, -1]) {
       let nr = r + dr * step;
       let nc = c + dc * step;
-
-      while (
-        nr >= 0 &&
-        nr < BOARD_SIZE &&
-        nc >= 0 &&
-        nc < BOARD_SIZE &&
-        board[nr][nc] === sym
-      ) {
+      while (nr >= 0 && nr < BOARD_SIZE && nc >= 0 && nc < BOARD_SIZE && board[nr][nc] === sym) {
         count++;
         nr += dr * step;
         nc += dc * step;
       }
     }
-
     return count >= 5;
   });
 }
 
-function renderClock() {
-  if (currentMode !== 'online') return;
+io.on('connection', socket => {
+  socket.on('joinRoom', payload => {
+    let code = (typeof payload === 'string' ? payload : payload?.roomCode || '').trim();
+    const asSpectator = Boolean(payload?.asSpectator);
 
-  const isSpec = !mySymbol;
-  const bottomSymbol = isSpec ? 'X' : mySymbol;
-
-  $('timerLabelTop').innerText = isSpec ? 'Player O' : 'Opponent';
-  $('timerLabelBottom').innerText = isSpec ? 'Player X' : 'You';
-
-  const bBox = $('myTimerBox');
-  const tBox = $('oppTimerBox');
-
-  if (onlineGameEnded || !localDeadline || !activeTurnSymbol) {
-    bBox.className = tBox.className = 'timer-box';
-    return;
-  }
-
-  const secs = Math.ceil(
-    Math.max(0, localDeadline - Date.now()) / 1000
-  );
-
-  const isMyTurn = activeTurnSymbol === bottomSymbol;
-
-  $('myTime').innerText = `${isMyTurn ? secs : 30}s`;
-  $('oppTime').innerText = `${!isMyTurn ? secs : 30}s`;
-
-  bBox.className = `timer-box ${isMyTurn ? 'active-timer' : ''} ${isMyTurn && secs <= 5 ? 'low-time' : ''}`;
-
-  tBox.className = `timer-box ${!isMyTurn ? 'active-timer' : ''} ${!isMyTurn && secs <= 5 ? 'low-time' : ''}`;
-}
-
-setInterval(renderClock, 100);
-
-function syncTurn(ms, turn) {
-  activeTurnSymbol = turn;
-  localDeadline = turn ? Date.now() + ms : null;
-  renderClock();
-}
-
-setInterval(() => {
-  if (currentMode !== 'online' || !currentRoom || !mySymbol) return;
-
-  const start = Date.now();
-
-  socket.emit('pingCheck', () => {
-    const ms = Date.now() - start;
-    $('myPing').innerText = ms;
-    socket.emit('updatePing', { roomCode: currentRoom, ping: ms });
-  });
-}, 1000);
-
-function resetResignUI() {
-  $('resignBtn').style.display = 'inline-block';
-  $('resignConfirmBox').style.display = 'none';
-}
-
-function stopReplayPlayback() {
-  if (replayInterval) {
-    clearInterval(replayInterval);
-    replayInterval = null;
-  }
-  $('replayPlayBtn').innerText = '▶';
-}
-
-function resetReplayUI() {
-  stopReplayPlayback();
-  replayMode = false;
-  replayMoves = [];
-  replayIndex = 0;
-  $('replayControls').style.display = 'none';
-  $('replayBtn').style.display = 'none';
-  $('replayDownloadBtn').style.display = 'none';
-  $('replayBtn').innerText = 'Replay';
-}
-
-function toggleReplay() {
-  if (!replayMode) {
-    replayMode = true;
-    replayMoves = onlineMoves.slice();
-    replayIndex = 0;
-    $('replayBtn').innerText = 'Exit Replay';
-    $('replayControls').style.display = 'flex';
-    renderReplayBoard();
-    return;
-  }
-
-  resetReplayUI();
-  $('replayBtn').style.display = 'inline-block';
-  $('replayDownloadBtn').style.display = mySymbol ? 'inline-block' : 'none';
-  renderOnlineBoard(
-    replayMovesToBoard(onlineMoves.length, onlineMoves),
-    null,
-    onlineLastMove
-  );
-  $('status').innerText = onlineGameResultText;
-}
-
-function replayMovesToBoard(moveCount, moves = replayMoves) {
-  const board = Array(BOARD_SIZE).fill(null).map(() => Array(BOARD_SIZE).fill(null));
-  moves.slice(0, moveCount).forEach(({ row, col, symbol }) => {
-    board[row][col] = symbol;
-  });
-  return board;
-}
-
-function renderReplayBoard() {
-  const moves = replayMoves.slice(0, replayIndex);
-  const lastMove = moves.length ? moves[moves.length - 1] : null;
-  renderOnlineBoard(replayMovesToBoard(replayIndex), null, lastMove);
-  $('status').innerText = `Replay: ${replayIndex} / ${replayMoves.length} moves`;
-}
-
-function setReplayPosition(position) {
-  if (!replayMode) return;
-  stopReplayPlayback();
-  replayIndex = Math.max(0, Math.min(replayMoves.length, position));
-  renderReplayBoard();
-}
-
-function undoReplayToStart() {
-  setReplayPosition(0);
-}
-
-function undoReplayOne() {
-  setReplayPosition(replayIndex - 1);
-}
-
-function playReplayOne() {
-  setReplayPosition(replayIndex + 1);
-}
-
-function skipReplayToEnd() {
-  setReplayPosition(replayMoves.length);
-}
-
-function drawReplayFrame(context, canvas, moves, moveCount) {
-  const styles = getComputedStyle(document.body);
-  const background = styles.getPropertyValue('--bg').trim();
-  const textColor = styles.getPropertyValue('--text').trim();
-  const borderColor = styles.getPropertyValue('--border').trim();
-  const xColor = styles.getPropertyValue('--x').trim();
-  const oColor = styles.getPropertyValue('--o').trim();
-  const cellSize = 38;
-  const boardX = 70;
-  const boardY = 90;
-  const boardWidth = BOARD_SIZE * cellSize;
-  const board = replayMovesToBoard(moveCount, moves);
-  const lastMove = moves[moveCount - 1];
-
-  context.fillStyle = background;
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.fillStyle = textColor;
-  context.font = 'bold 30px sans-serif';
-  context.textAlign = 'center';
-  context.fillText('Connect 5 Replay', canvas.width / 2, 48);
-
-  context.fillStyle = background;
-  context.fillRect(boardX, boardY, boardWidth, boardWidth);
-  if (lastMove) {
-    context.fillStyle = 'rgba(255, 215, 0, 0.24)';
-    context.fillRect(
-      boardX + lastMove.col * cellSize,
-      boardY + lastMove.row * cellSize,
-      cellSize,
-      cellSize
-    );
-  }
-
-  context.strokeStyle = borderColor;
-  context.lineWidth = 1;
-  context.beginPath();
-  for (let i = 0; i <= BOARD_SIZE; i++) {
-    const offset = i * cellSize + 0.5;
-    context.moveTo(boardX + offset, boardY);
-    context.lineTo(boardX + offset, boardY + boardWidth);
-    context.moveTo(boardX, boardY + offset);
-    context.lineTo(boardX + boardWidth, boardY + offset);
-  }
-  context.stroke();
-
-  context.font = 'bold 25px sans-serif';
-  context.textBaseline = 'middle';
-  board.forEach((row, r) => {
-    row.forEach((symbol, c) => {
-      if (!symbol) return;
-      context.fillStyle = symbol === 'X' ? xColor : oColor;
-      context.fillText(
-        symbol,
-        boardX + c * cellSize + cellSize / 2,
-        boardY + r * cellSize + cellSize / 2
-      );
-    });
-  });
-
-  context.fillStyle = textColor;
-  context.font = '16px sans-serif';
-  context.textBaseline = 'alphabetic';
-  context.fillText(`Move ${moveCount} / ${moves.length}`, canvas.width / 2, 885);
-  context.fillText(onlineGameResultText, canvas.width / 2, 912);
-}
-
-function waitForVideoFrame() {
-  return new Promise(resolve => setTimeout(resolve, 1000));
-}
-
-async function downloadReplayVideo() {
-  const downloadButton = $('replayDownloadBtn');
-  downloadButton.disabled = true;
-  downloadButton.innerText = 'Preparing Video...';
-
-  let stream;
-  let recorder;
-  try {
-    if (
-      typeof MediaRecorder === 'undefined' ||
-      typeof HTMLCanvasElement === 'undefined' ||
-      typeof HTMLCanvasElement.prototype.captureStream !== 'function'
-    ) {
-      throw new Error('Video recording is not supported by this browser.');
+    if (!code) {
+      code = generateCode();
+      socket.emit('roomCodeGenerated', code);
     }
 
-    const mimeType = [
-      'video/mp4',
-      'video/webm;codecs=vp9',
-      'video/webm;codecs=vp8',
-      'video/webm'
-    ].find(type => MediaRecorder.isTypeSupported(type));
-
-    if (!mimeType) {
-      throw new Error('This browser cannot record MP4 or WebM video.');
+    const existingRoom = rooms[code];
+    if (existingRoom && existingRoom.players.length >= 2) {
+      const isPlayer = existingRoom.players.some(p => p.id === socket.id);
+      const isSpec = existingRoom.spectators.includes(socket.id);
+      if (!isPlayer && !isSpec && !asSpectator) {
+        return socket.emit('roomFullPrompt', code);
+      }
     }
 
-    const canvas = document.createElement('canvas');
-    canvas.width = 900;
-    canvas.height = 930;
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('Could not create the replay video canvas.');
-
-    const moves = onlineMoves.slice();
-    stream = canvas.captureStream(30);
-    recorder = new MediaRecorder(stream, {
-      mimeType,
-      videoBitsPerSecond: 2500000
-    });
-
-    const chunks = [];
-    const recordingFinished = new Promise((resolve, reject) => {
-      recorder.ondataavailable = event => {
-        if (event.data.size) chunks.push(event.data);
+    socket.join(code);
+    if (!rooms[code]) {
+      rooms[code] = {
+        board: Array(BOARD_SIZE).fill(null).map(() => Array(BOARD_SIZE).fill(null)),
+        players: [],
+        spectators: [],
+        turn: 'X',
+        turnDeadline: null,
+        timerInterval: null,
+        lastMove: null,
+        moves: []
       };
-      recorder.onerror = event => {
-        reject(event.error || new Error('Video recording failed.'));
-      };
-      recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
-    });
-    recordingFinished.catch(() => {});
+    }
 
-    recorder.start(250);
-    try {
-      for (let moveCount = 0; moveCount <= moves.length; moveCount++) {
-        drawReplayFrame(context, canvas, moves, moveCount);
-        await waitForVideoFrame();
+    const r = rooms[code];
+    const existingPlayer = r.players.find(p => p.id === socket.id);
+
+    if (existingPlayer) {
+      socket.emit('playerAssigned', { symbol: existingPlayer.symbol, roomCode: code });
+    } else if (r.players.length < 2) {
+      const symbol = r.players.length === 0 ? 'X' : 'O';
+      r.players.push({ id: socket.id, symbol, ping: null });
+      socket.emit('playerAssigned', { symbol, roomCode: code });
+
+      if (r.players.length === 2) {
+        if (Math.random() < 0.5) {
+          [r.players[0].symbol, r.players[1].symbol] = [r.players[1].symbol, r.players[0].symbol];
+        }
+        r.players.forEach(p => io.to(p.id).emit('playerAssigned', { symbol: p.symbol, roomCode: code }));
+        startTimer(code);
       }
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      recorder.stop();
-    } catch (error) {
-      if (recorder.state === 'recording') recorder.stop();
-      await recordingFinished.catch(() => {});
-      throw error;
+    } else if (!r.spectators.includes(socket.id)) {
+      r.spectators.push(socket.id);
+      socket.emit('playerAssigned', { symbol: null, roomCode: code });
     }
 
-    const video = await recordingFinished;
-    if (!video.size) throw new Error('The browser produced an empty video.');
-
-    const isMp4 = mimeType.startsWith('video/mp4');
-    const extension = isMp4 ? 'mp4' : 'webm';
-    const downloadLink = document.createElement('a');
-    downloadLink.href = URL.createObjectURL(video);
-    downloadLink.download = `connect5-replay-${Date.now()}.${extension}`;
-    downloadLink.click();
-    setTimeout(() => URL.revokeObjectURL(downloadLink.href), 1000);
-    $('status').innerText = isMp4
-      ? 'MP4 replay downloaded.'
-      : 'MP4 recording is unavailable in this browser; downloaded a WebM video instead.';
-  } catch (error) {
-    $('status').innerText = error.message || 'Could not download the replay video.';
-  } finally {
-    if (stream) stream.getTracks().forEach(track => track.stop());
-    downloadButton.disabled = false;
-    downloadButton.innerText = 'Download Video';
-  }
-}
-
-function toggleReplayPlayback() {
-  if (!replayMode) return;
-  if (replayInterval) {
-    stopReplayPlayback();
-    return;
-  }
-  if (replayIndex >= replayMoves.length) return;
-
-  $('replayPlayBtn').innerText = '❚❚';
-  replayInterval = setInterval(() => {
-    replayIndex++;
-    renderReplayBoard();
-    if (replayIndex >= replayMoves.length) {
-      stopReplayPlayback();
-    }
-  }, 1000);
-}
-
-function joinOnline() {
-  resetReplayUI();
-  pendingSpectateRoom = '';
-  onlineGameEnded = false;
-  localDeadline = activeTurnSymbol = null;
-  onlineLastMove = null;
-  onlineMoves = [];
-  onlineGameResultText = '';
-
-  resetResignUI();
-  $('spectatePrompt').style.display = 'none';
-  $('drawPrompt').style.display = 'none';
-  $('drawBtn').disabled = false;
-  $('drawBtn').style.display = 'inline-block';
-  $('drawBtn').innerText = 'Offer Draw';
-  $('resignBtn').disabled = false;
-  $('spectatorCount').innerText = '0';
-
-  socket.emit('joinRoom', {
-    roomCode: $('roomInput').value.trim(),
-    asSpectator: false
+    io.to(code).emit('gameState', {
+      board: r.board,
+      players: r.players,
+      spectatorCount: r.spectators.length,
+      turn: r.turn,
+      remainingMs: r.turnDeadline ? Math.max(0, r.turnDeadline - Date.now()) : TURN_TIME,
+      moves: r.moves
+    });
+    io.to(code).emit('pingUpdate', r.players);
+    io.to(code).emit('spectatorUpdate', r.spectators.length);
   });
-}
 
-function confirmSpectate(accepted) {
-  $('spectatePrompt').style.display = 'none';
+  socket.on('cancelWait', code => {
+    const r = rooms[code];
+    if (!r) return;
+    socket.leave(code);
+    if (r.players.length < 2) {
+      clearTimer(r);
+      delete rooms[code];
+    }
+  });
 
-  if (accepted && pendingSpectateRoom) {
-    currentRoom = pendingSpectateRoom;
-    onlineLastMove = null;
-    onlineMoves = [];
-    onlineGameEnded = false;
-    onlineGameResultText = '';
-    resetReplayUI();
-    socket.emit('joinRoom', {
-      roomCode: currentRoom,
-      asSpectator: true
+  socket.on('makeMove', ({ roomCode, row, col }) => {
+    const r = rooms[roomCode];
+    if (!r || r.players.length < 2 || row < 0 || row >= BOARD_SIZE || col < 0 || col >= BOARD_SIZE) return;
+
+    const player = r.players.find(p => p.id === socket.id);
+    if (!player || player.symbol !== r.turn || r.board[row][col]) return;
+
+    r.board[row][col] = player.symbol;
+    r.lastMove = { row, col };
+    r.moves.push({ row, col, symbol: player.symbol });
+
+    if (checkWin(r.board, row, col, player.symbol)) {
+      clearTimer(r);
+      io.to(roomCode).emit('gameOver', {
+        winner: player.symbol,
+        reason: `Player ${player.symbol} wins!`,
+        board: r.board,
+        lastMove: r.lastMove,
+        moves: r.moves
+      });
+      delete rooms[roomCode];
+    } else {
+      r.turn = r.turn === 'X' ? 'O' : 'X';
+      startTimer(roomCode);
+      io.to(roomCode).emit('gameState', {
+        board: r.board,
+        players: r.players,
+        spectatorCount: r.spectators.length,
+        turn: r.turn,
+        remainingMs: TURN_TIME,
+        lastMove: r.lastMove,
+        moves: r.moves
+      });
+    }
+  });
+
+  socket.on('resign', code => {
+    const r = rooms[code];
+    if (!r || r.players.length < 2) return;
+
+    const player = r.players.find(p => p.id === socket.id);
+    if (!player) return;
+
+    clearTimer(r);
+    const winner = player.symbol === 'X' ? 'O' : 'X';
+    io.to(code).emit('gameOver', {
+      winner,
+      reason: `Player ${player.symbol} resigned. Player ${winner} wins!`,
+      board: r.board,
+      lastMove: r.lastMove,
+      moves: r.moves
     });
-  } else {
-    currentRoom = '';
-    $('status').innerText = 'Enter a room code or click Join Online Game to create one';
-  }
+    delete rooms[code];
+  });
 
-  pendingSpectateRoom = '';
-}
+  socket.on('offerDraw', code => {
+    const r = rooms[code];
+    if (r && r.players.length >= 2) socket.to(code).emit('drawOffered');
+  });
 
-function cancelWait() {
-  if (currentRoom) socket.emit('cancelWait', currentRoom);
+  socket.on('respondDraw', ({ roomCode, accepted }) => {
+    const r = rooms[roomCode];
+    if (!r || r.players.length < 2) return;
 
-  currentRoom = mySymbol = '';
-  localDeadline = activeTurnSymbol = null;
-  onlineLastMove = null;
+    if (accepted) {
+      clearTimer(r);
+      io.to(roomCode).emit('gameOver', {
+        winner: 'Draw',
+        reason: 'Match ended in a Draw by agreement!',
+        board: r.board,
+        lastMove: r.lastMove,
+        moves: r.moves
+      });
+      delete rooms[roomCode];
+    } else {
+      socket.to(code).emit('drawDeclined');
+    }
+  });
 
-  $('roomInput').value = '';
-  $('waitScreen').style.display = 'none';
-  $('status').innerText = 'Enter a room code or click Join Online Game to create one';
-  $('myPing').innerText = $('oppPing').innerText = '--';
-  $('spectatorCount').innerText = '0';
-}
+  socket.on('pingCheck', cb => {
+    if (typeof cb === 'function') cb();
+  });
 
-function askResign() {
-  if (!onlineGameEnded && currentRoom && mySymbol) {
-    $('resignBtn').style.display = 'none';
-    $('resignConfirmBox').style.display = 'flex';
-  }
-}
+  socket.on('updatePing', ({ roomCode, ping }) => {
+    const r = rooms[roomCode];
+    const player = r?.players.find(x => x.id === socket.id);
+    if (player) {
+      player.ping = ping;
+      io.to(roomCode).emit('pingUpdate', r.players);
+    }
+  });
 
-function cancelResign() {
-  resetResignUI();
-}
-
-function confirmResign() {
-  resetResignUI();
-
-  if (!onlineGameEnded && currentRoom && mySymbol) {
-    socket.emit('resign', currentRoom);
-  }
-}
-
-function offerDraw() {
-  if (!onlineGameEnded && currentRoom && mySymbol) {
-    $('drawBtn').disabled = true;
-    $('drawBtn').innerText = 'Draw Sent...';
-    socket.emit('offerDraw', currentRoom);
-  }
-}
-
-function respondDraw(accepted) {
-  $('drawPrompt').style.display = 'none';
-
-  if (currentRoom) {
-    socket.emit('respondDraw', {
-      roomCode: currentRoom,
-      accepted
-    });
-  }
-}
-
-socket.on('roomCodeGenerated', code => {
-  currentRoom = code;
-  $('roomInput').value = code;
-});
-
-socket.on('roomFullPrompt', code => {
-  pendingSpectateRoom = code;
-  $('waitScreen').style.display = $('gameArea').style.display = 'none';
-  $('spectatePrompt').style.display = 'block';
-  $('status').innerText = 'Room is full';
-});
-
-socket.on('playerAssigned', ({ symbol, roomCode }) => {
-  currentRoom = roomCode || $('roomInput').value.trim();
-  $('roomInput').value = currentRoom;
-  mySymbol = symbol || '';
-  $('matchActions').style.display = mySymbol ? 'flex' : 'none';
-  renderClock();
-});
-
-socket.on('spectatorUpdate', count => {
-  $('spectatorCount').innerText = count;
-});
-
-socket.on('pingUpdate', players => {
-  if (currentMode !== 'online') return;
-
-  if (!mySymbol) {
-    const pX = players.find(p => p.symbol === 'X');
-    const pO = players.find(p => p.symbol === 'O');
-
-    $('pingLabel1').innerText = 'Player X';
-    $('pingLabel2').innerText = 'Player O';
-    $('myPing').innerText = pX?.ping ?? '--';
-    $('oppPing').innerText = pO?.ping ?? '--';
-    return;
-  }
-
-  $('pingLabel1').innerText = 'Your Ping';
-  $('pingLabel2').innerText = 'Opponent';
-
-  const me = players.find(p => p.id === socket.id);
-  const opp = players.find(p => p.id !== socket.id);
-
-  $('myPing').innerText = me?.ping ?? '--';
-  $('oppPing').innerText = opp?.ping ?? '--';
-});
-
-socket.on('timerUpdate', ({ remainingMs, turn }) => {
-  if (currentMode === 'online') {
-    syncTurn(remainingMs, turn);
-  }
-});
-
-socket.on('drawOffered', () => {
-  if (currentMode === 'online' && !onlineGameEnded && mySymbol) {
-    $('drawPrompt').style.display = 'block';
-  }
-});
-
-socket.on('drawDeclined', () => {
-  $('drawBtn').disabled = false;
-  $('drawBtn').innerText = 'Offer Draw';
-});
-
-socket.on('gameState', room => {
-  if (currentMode !== 'online') return;
-
-  $('spectatorCount').innerText = room.spectatorCount ?? 0;
-
-  if (room.players.length < 2) {
-    $('waitScreen').style.display = 'block';
-    $('gameArea').style.display = 'none';
-    $('status').innerText = 'Waiting for opponent...';
-    return;
-  }
-
-  $('waitScreen').style.display = 'none';
-  $('gameArea').style.display = 'flex';
-
-  syncTurn(room.remainingMs, room.turn);
-
-  $('status').innerText = `You: ${mySymbol || 'Spectator'} | Turn: ${room.turn}`;
-
-  onlineLastMove = room.lastMove || null;
-  onlineMoves = room.moves || onlineMoves;
-  renderOnlineBoard(room.board, room.turn, onlineLastMove);
-});
-
-socket.on('gameOver', ({ reason, board, lastMove, moves }) => {
-  if (currentMode !== 'online') return;
-
-  resetReplayUI();
-  onlineGameEnded = true;
-  localDeadline = activeTurnSymbol = null;
-  onlineLastMove = lastMove || onlineLastMove;
-  onlineMoves = moves || onlineMoves;
-  onlineGameResultText = reason;
-
-  resetResignUI();
-  $('drawPrompt').style.display = 'none';
-  $('resignBtn').style.display = 'none';
-  $('replayBtn').style.display = mySymbol ? 'inline-block' : 'none';
-  $('replayDownloadBtn').style.display = mySymbol ? 'inline-block' : 'none';
-  $('drawBtn').style.display = 'none';
-  $('resignBtn').disabled = $('drawBtn').disabled = true;
-
-  renderClock();
-  renderOnlineBoard(board, null, onlineLastMove);
-
-  $('status').innerText = reason;
-});
-
-function renderOnlineBoard(board, currentTurn, lastMove = null) {
-  const boardDiv = $('board');
-  boardDiv.innerHTML = '';
-
-  board.forEach((row, r) => {
-    row.forEach((cell, c) => {
-      const div = document.createElement('div');
-      div.className = 'cell';
-      div.innerText = cell || '';
-
-      if (cell) {
-        div.style.color = `var(--${cell.toLowerCase()})`;
-      }
-
-      if (
-        lastMove &&
-        lastMove.row === r &&
-        lastMove.col === c
-      ) {
-        div.classList.add('last-move');
-      }
-
-      div.onclick = () => {
-        if (
-          !onlineGameEnded &&
-          currentRoom &&
-          mySymbol === currentTurn &&
-          !cell
-        ) {
-          socket.emit('makeMove', {
-            roomCode: currentRoom,
-            row: r,
-            col: c
+  socket.on('disconnect', () => {
+    for (const [code, r] of Object.entries(rooms)) {
+      const pIdx = r.players.findIndex(p => p.id === socket.id);
+      if (pIdx !== -1) {
+        clearTimer(r);
+        if (r.players.length === 2) {
+          const loser = r.players[pIdx].symbol;
+          const winner = loser === 'X' ? 'O' : 'X';
+          io.to(code).emit('gameOver', {
+            winner,
+            reason: `Player ${loser} disconnected. Player ${winner} wins!`,
+            board: r.board,
+            lastMove: r.lastMove,
+            moves: r.moves
           });
         }
-      };
+        delete rooms[code];
+        break;
+      }
 
-      boardDiv.appendChild(div);
-    });
+      const sIdx = r.spectators.indexOf(socket.id);
+      if (sIdx !== -1) {
+        r.spectators.splice(sIdx, 1);
+        io.to(code).emit('spectatorUpdate', r.spectators.length);
+        break;
+      }
+    }
   });
-}
+});
+
+const PORT = process.env.PORT || 3000;
+server.listen(PORT, () => console.log(`Server running on http://localhost:${PORT}`));
