@@ -12,7 +12,7 @@ const MAX_MOVE_GRACE_TIME = 2000;
 const DEFAULT_GAME_TIME_MINUTES = 5;
 const MAX_GAME_TIME_MINUTES = 60;
 const DEFAULT_MOVE_TIME_SECONDS = 0;
-const MAX_MOVE_TIME_SECONDS = 15;
+const MAX_MOVE_TIME_SECONDS = 20;
 const rooms = {};
 
 app.use(express.static('public'));
@@ -147,11 +147,15 @@ io.on('connection', socket => {
     const asSpectator = Boolean(payload?.asSpectator);
     const requestedMinutes = Number(payload?.gameTimeMinutes);
     const gameTimeMinutes = Number.isFinite(requestedMinutes)
-      ? Math.min(MAX_GAME_TIME_MINUTES, Math.max(1, Math.round(requestedMinutes)))
+        && requestedMinutes >= 1
+        && requestedMinutes <= MAX_GAME_TIME_MINUTES
+      ? Math.round(requestedMinutes)
       : DEFAULT_GAME_TIME_MINUTES;
     const requestedMoveTime = Number(payload?.moveTimeSeconds);
     const moveTimeSeconds = Number.isFinite(requestedMoveTime)
-      ? Math.min(MAX_MOVE_TIME_SECONDS, Math.max(0, Math.round(requestedMoveTime)))
+        && requestedMoveTime >= 0
+        && requestedMoveTime <= MAX_MOVE_TIME_SECONDS
+      ? Math.round(requestedMoveTime)
       : DEFAULT_MOVE_TIME_SECONDS;
 
     if (!code) {
