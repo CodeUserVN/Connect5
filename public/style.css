@@ -79,7 +79,31 @@ body {
 .ping-label, .timer-label { opacity: 0.75; font-size: 12px; }
 .ping-val, .timer-clock { font-weight: 600; font-variant-numeric: tabular-nums; }
 
-#controls { display: none; margin-bottom: 10px; gap: 10px; }
+#controls {
+  display: none;
+  grid-template-columns: max-content 225px max-content max-content;
+  grid-template-rows: auto auto;
+  align-items: start;
+  column-gap: 10px;
+  row-gap: 4px;
+  margin-bottom: 10px;
+}
+#roomSetup { display: contents; }
+#roomInput { grid-column: 2; grid-row: 1; width: 195px; }
+#gameTimeSetting {
+  display: flex;
+  grid-column: 2;
+  grid-row: 2;
+  align-items: center;
+  gap: 6px;
+  margin-left: 40px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+#gameTimeInput { width: 58px; padding: 8px; }
+#menuBtn { grid-column: 1; grid-row: 1; }
+#joinOnlineBtn { grid-column: 3; grid-row: 1; }
+#themeBtn { grid-column: 4; grid-row: 1; }
 
 input, button {
   padding: 8px 14px;
@@ -99,7 +123,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .danger-btn { color: var(--x); border-color: var(--x); }
 .accept-btn { color: #16a34a; border-color: #16a34a; }
-#status { margin: 6px 0 8px; font-weight: bold; font-size: 18px; }
+#status { margin: 6px 0 20px; font-weight: bold; font-size: 18px; }
 
 .modal-card, #drawPrompt {
   display: none;
@@ -142,6 +166,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 }
 
 .timer-box {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -152,8 +177,28 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   box-shadow: var(--shadow);
 }
 
-.timer-box.active-timer { border-color: var(--o); box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.25); }
-.timer-box.low-time .timer-clock { color: var(--x); }
+.turn-border {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.turn-border-progress {
+  fill: none;
+  stroke: #16a34a;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.12s linear;
+  vector-effect: non-scaling-stroke;
+  visibility: hidden;
+}
+
+.timer-box.active-timer .turn-border-progress { visibility: visible; }
+.timer-box.active-timer { border-color: transparent; }
+.timer-box.low-turn-time .turn-border-progress { stroke: var(--x); }
+.timer-box.low-game-time .timer-clock { color: var(--x); }
 .timer-clock { font-size: 22px; font-weight: 700; }
 
 #boardColumn { display: flex; flex-direction: column; align-items: center; }
