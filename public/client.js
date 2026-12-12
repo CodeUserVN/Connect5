@@ -581,13 +581,17 @@ function joinOnline() {
   const rawGameTime = $('gameTimeInput').value.trim();
   const requestedMinutes = rawGameTime ? Number(rawGameTime) : 5;
   const gameTimeMinutes = Number.isFinite(requestedMinutes)
-    ? Math.min(60, Math.max(1, Math.round(requestedMinutes)))
+      && requestedMinutes >= 1
+      && requestedMinutes <= 60
+    ? Math.round(requestedMinutes)
     : 5;
   $('gameTimeInput').value = gameTimeMinutes;
   const rawMoveTime = $('moveTimeInput').value.trim();
   const requestedMoveTime = rawMoveTime ? Number(rawMoveTime) : 0;
   const moveTimeSeconds = Number.isFinite(requestedMoveTime)
-    ? Math.min(15, Math.max(0, Math.round(requestedMoveTime)))
+      && requestedMoveTime >= 0
+      && requestedMoveTime <= 20
+    ? Math.round(requestedMoveTime)
     : 0;
   $('moveTimeInput').value = moveTimeSeconds;
   $('gameTimeSetting').style.visibility = 'hidden';
