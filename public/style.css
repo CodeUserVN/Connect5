@@ -82,7 +82,7 @@ body {
 #controls {
   display: none;
   grid-template-columns: max-content 225px max-content max-content;
-  grid-template-rows: auto auto;
+  grid-template-rows: auto auto auto;
   align-items: start;
   column-gap: 10px;
   row-gap: 4px;
@@ -100,7 +100,17 @@ body {
   font-size: 13px;
   white-space: nowrap;
 }
-#gameTimeInput { width: 58px; padding: 8px; }
+#moveTimeSetting {
+  display: flex;
+  grid-column: 2;
+  grid-row: 3;
+  align-items: center;
+  gap: 6px;
+  margin-left: 40px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+#gameTimeInput, #moveTimeInput { width: 58px; padding: 8px; }
 #menuBtn { grid-column: 1; grid-row: 1; }
 #joinOnlineBtn { grid-column: 3; grid-row: 1; }
 #themeBtn { grid-column: 4; grid-row: 1; }
