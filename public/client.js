@@ -776,6 +776,8 @@ socket.on('gameState', room => {
 socket.on('gameOver', ({ reason, board, lastMove, moves, winningCells, playerTimesMs: times }) => {
   if (currentMode !== 'online') return;
 
+  $('waitScreen').style.display = 'none';
+  $('gameArea').style.display = 'flex';
   resetReplayUI();
   onlineGameEnded = true;
   localDeadline = activeTurnSymbol = turnDurationMs = null;
