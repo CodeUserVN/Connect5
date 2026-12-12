@@ -28,14 +28,20 @@
     <button onclick="setMode('online')">🌐 Online Multiplayer</button>
   </div>
 
+  <p id="status">Select a game mode above</p>
+
   <div id="controls">
     <button onclick="backToMenu()" id="menuBtn">⬅️ Main Menu</button>
-    <input id="roomInput" placeholder="Room Code" />
+    <div id="roomSetup">
+      <input id="roomInput" placeholder="Room Code" />
+      <label id="gameTimeSetting" for="gameTimeInput">
+        Total time per player (minutes)
+        <input id="gameTimeInput" type="number" min="1" max="60" step="1" value="5" />
+      </label>
+    </div>
     <button onclick="joinOnline()" id="joinOnlineBtn">Join Online Game</button>
     <button id="themeBtn" onclick="toggleTheme()">🌙 Dark Mode</button>
   </div>
-
-  <p id="status">Select a game mode above</p>
 
   <div id="waitScreen" class="modal-card">
     <div class="spinner"></div>
@@ -54,12 +60,18 @@
   <div id="gameArea">
     <div id="timerPanel">
       <div id="oppTimerBox" class="timer-box">
+        <svg class="turn-border" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <rect class="turn-border-progress" x="1.5" y="1.5" width="97" height="97" rx="8" />
+        </svg>
         <span id="timerLabelTop" class="timer-label">Opponent</span>
-        <span id="oppTime" class="timer-clock">30s</span>
+        <span id="oppTime" class="timer-clock">5:00</span>
       </div>
       <div id="myTimerBox" class="timer-box">
+        <svg class="turn-border" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <rect class="turn-border-progress" x="1.5" y="1.5" width="97" height="97" rx="8" />
+        </svg>
         <span id="timerLabelBottom" class="timer-label">You</span>
-        <span id="myTime" class="timer-clock">30s</span>
+        <span id="myTime" class="timer-clock">5:00</span>
       </div>
     </div>
 
