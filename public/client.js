@@ -14,6 +14,9 @@ let mySymbol = '';
 let onlineGameEnded = false;
 let localDeadline = null;
 let activeTurnSymbol = null;
+let turnDurationMs = null;
+let playerTimesMs = null;
+let playerTimesUpdatedAt = null;
 let onlineLastMove = null;
 let onlineWinningCells = [];
 let onlineMoves = [];
@@ -37,10 +40,11 @@ function toggleTheme() {
 function setMode(mode) {
   currentMode = mode;
   $('modeSelect').style.display = 'none';
-  $('controls').style.display = 'flex';
+  $('controls').style.display = mode === 'local' ? 'flex' : 'grid';
 
   if (mode === 'local') {
     $('pingBar').style.display = 'none';
+    $('roomSetup').style.display = 'none';
     $('roomInput').style.display = 'none';
     $('joinOnlineBtn').style.display = 'none';
     $('timerPanel').style.display = 'none';
@@ -51,7 +55,9 @@ function setMode(mode) {
     startLocalGame();
   } else {
     $('pingBar').style.display = 'flex';
+    $('roomSetup').style.display = 'contents';
     $('roomInput').style.display = 'inline-block';
+    updateGameTimeSetting();
     $('joinOnlineBtn').style.display = 'inline-block';
     $('timerPanel').style.display = 'flex';
     $('matchActions').style.display = 'flex';
@@ -64,6 +70,12 @@ function setMode(mode) {
   }
 }
 
+function updateGameTimeSetting() {
+  $('gameTimeSetting').style.visibility = $('roomInput').value.trim() ? 'hidden' : 'visible';
+}
+
+$('roomInput').addEventListener('input', updateGameTimeSetting);
+
 function backToMenu() {
   resetReplayUI();
   if (currentMode === 'online' && currentRoom) {
@@ -72,6 +84,10 @@ function backToMenu() {
   currentMode = '';
   currentRoom = '';
   mySymbol = '';
+  localDeadline = activeTurnSymbol = turnDurationMs = null;
+  $('roomInput').value = '';
+  $('joinOnlineBtn').disabled = false;
+  updateGameTimeSetting();
   localLastMove = null;
   onlineLastMove = null;
   onlineWinningCells = [];
@@ -185,30 +201,82 @@ function renderClock() {
   const bBox = $('myTimerBox');
   const tBox = $('oppTimerBox');
 
-  if (onlineGameEnded || !localDeadline || !activeTurnSymbol) {
-    bBox.className = tBox.className = 'timer-box';
+  if (!playerTimesMs) {
+    updateTimerBox(bBox, false, 0, null);
+    updateTimerBox(tBox, false, 0, null);
     return;
   }
 
-  const secs = Math.ceil(
-    Math.max(0, localDeadline - Date.now()) / 1000
-  );
-
+  const now = Date.now();
   const isMyTurn = activeTurnSymbol === bottomSymbol;
+  const hasActiveTurn = Boolean(activeTurnSymbol && localDeadline);
+  const elapsedSinceSync = playerTimesUpdatedAt ? now - playerTimesUpdatedAt : 0;
+  const topSymbol = bottomSymbol === 'X' ? 'O' : 'X';
+  const bottomMs = Math.max(
+    0,
+    playerTimesMs[bottomSymbol] - (hasActiveTurn && isMyTurn ? elapsedSinceSync : 0)
+  );
+  const topMs = Math.max(
+    0,
+    playerTimesMs[topSymbol] - (hasActiveTurn && !isMyTurn ? elapsedSinceSync : 0)
+  );
+  const turnRemainingMs = activeTurnSymbol && localDeadline
+    ? Math.max(0, localDeadline - now)
+    : null;
+  const turnProgress = turnRemainingMs !== null && turnDurationMs
+    ? Math.max(0, Math.min(1, turnRemainingMs / turnDurationMs))
+    : 0;
 
-  $('myTime').innerText = `${isMyTurn ? secs : 30}s`;
-  $('oppTime').innerText = `${!isMyTurn ? secs : 30}s`;
+  $('myTime').innerText = formatGameTime(bottomMs);
+  $('oppTime').innerText = formatGameTime(topMs);
+  updateTimerBox(
+    bBox,
+    !onlineGameEnded && isMyTurn,
+    bottomMs,
+    turnRemainingMs !== null && turnRemainingMs < 5000,
+    turnProgress
+  );
+  updateTimerBox(
+    tBox,
+    !onlineGameEnded && !isMyTurn,
+    topMs,
+    turnRemainingMs !== null && turnRemainingMs < 5000,
+    turnProgress
+  );
+}
 
-  bBox.className = `timer-box ${isMyTurn ? 'active-timer' : ''} ${isMyTurn && secs <= 5 ? 'low-time' : ''}`;
+function updateTimerBox(box, isActive, gameTimeMs, isLowTurnTime, turnProgress = 0) {
+  box.classList.toggle('active-timer', isActive);
+  box.classList.toggle('low-game-time', gameTimeMs <= 10000);
+  box.classList.toggle('low-turn-time', isActive && isLowTurnTime);
+  const border = box.querySelector('.turn-border-progress');
+  const length = border.getTotalLength();
+  border.style.strokeDasharray = String(length);
+  border.style.strokeDashoffset = String(length * (1 - (isActive ? turnProgress : 0)));
+}
 
-  tBox.className = `timer-box ${!isMyTurn ? 'active-timer' : ''} ${!isMyTurn && secs <= 5 ? 'low-time' : ''}`;
+function formatGameTime(milliseconds) {
+  const seconds = Math.ceil(milliseconds / 1000);
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
 setInterval(renderClock, 100);
 
 function syncTurn(ms, turn) {
+  if (turn !== activeTurnSymbol || !turnDurationMs) {
+    turnDurationMs = ms;
+  }
   activeTurnSymbol = turn;
   localDeadline = turn ? Date.now() + ms : null;
+  if (!turn) turnDurationMs = null;
+  renderClock();
+}
+
+function syncGameTimes(times) {
+  if (!times) return;
+  playerTimesMs = times;
+  playerTimesUpdatedAt = Date.now();
   renderClock();
 }
 
@@ -491,7 +559,8 @@ function joinOnline() {
   resetReplayUI();
   pendingSpectateRoom = '';
   onlineGameEnded = false;
-  localDeadline = activeTurnSymbol = null;
+  localDeadline = activeTurnSymbol = turnDurationMs = null;
+  playerTimesMs = playerTimesUpdatedAt = null;
   onlineLastMove = null;
   onlineWinningCells = [];
   onlineMoves = [];
@@ -506,9 +575,19 @@ function joinOnline() {
   $('resignBtn').disabled = false;
   $('spectatorCount').innerText = '0';
 
+  const roomCode = $('roomInput').value.trim();
+  const rawGameTime = $('gameTimeInput').value.trim();
+  const requestedMinutes = rawGameTime ? Number(rawGameTime) : 5;
+  const gameTimeMinutes = Number.isFinite(requestedMinutes)
+    ? Math.min(60, Math.max(1, Math.round(requestedMinutes)))
+    : 5;
+  $('gameTimeInput').value = gameTimeMinutes;
+  $('gameTimeSetting').style.visibility = 'hidden';
+  $('joinOnlineBtn').disabled = true;
   socket.emit('joinRoom', {
-    roomCode: $('roomInput').value.trim(),
-    asSpectator: false
+    roomCode,
+    asSpectator: false,
+    gameTimeMinutes
   });
 }
 
@@ -539,10 +618,13 @@ function cancelWait() {
   if (currentRoom) socket.emit('cancelWait', currentRoom);
 
   currentRoom = mySymbol = '';
-  localDeadline = activeTurnSymbol = null;
+  localDeadline = activeTurnSymbol = turnDurationMs = null;
+  playerTimesMs = playerTimesUpdatedAt = null;
   onlineLastMove = null;
 
   $('roomInput').value = '';
+  $('joinOnlineBtn').disabled = false;
+  updateGameTimeSetting();
   $('waitScreen').style.display = 'none';
   $('status').innerText = 'Enter a room code or click Join Online Game to create one';
   $('myPing').innerText = $('oppPing').innerText = '--';
@@ -596,6 +678,7 @@ socket.on('roomFullPrompt', code => {
   pendingSpectateRoom = code;
   $('waitScreen').style.display = $('gameArea').style.display = 'none';
   $('spectatePrompt').style.display = 'block';
+  $('joinOnlineBtn').disabled = false;
   $('status').innerText = 'Room is full';
 });
 
@@ -635,9 +718,10 @@ socket.on('pingUpdate', players => {
   $('oppPing').innerText = opp?.ping ?? '--';
 });
 
-socket.on('timerUpdate', ({ remainingMs, turn }) => {
+socket.on('timerUpdate', ({ remainingMs, turn, playerTimesMs: times }) => {
   if (currentMode === 'online') {
     syncTurn(remainingMs, turn);
+    syncGameTimes(times);
   }
 });
 
@@ -661,6 +745,7 @@ socket.on('gameState', room => {
     $('waitScreen').style.display = 'block';
     $('gameArea').style.display = 'none';
     $('status').innerText = 'Waiting for opponent...';
+    syncGameTimes(room.playerTimesMs);
     return;
   }
 
@@ -668,6 +753,7 @@ socket.on('gameState', room => {
   $('gameArea').style.display = 'flex';
 
   syncTurn(room.remainingMs, room.turn);
+  syncGameTimes(room.playerTimesMs);
 
   $('status').innerText = `You: ${mySymbol || 'Spectator'} | Turn: ${room.turn}`;
 
@@ -677,16 +763,20 @@ socket.on('gameState', room => {
   renderOnlineBoard(room.board, room.turn, onlineLastMove);
 });
 
-socket.on('gameOver', ({ reason, board, lastMove, moves, winningCells }) => {
+socket.on('gameOver', ({ reason, board, lastMove, moves, winningCells, playerTimesMs: times }) => {
   if (currentMode !== 'online') return;
 
   resetReplayUI();
   onlineGameEnded = true;
-  localDeadline = activeTurnSymbol = null;
+  localDeadline = activeTurnSymbol = turnDurationMs = null;
   onlineLastMove = lastMove || onlineLastMove;
   onlineWinningCells = winningCells || [];
   onlineMoves = moves || onlineMoves;
   onlineGameResultText = reason;
+  if (times) {
+    playerTimesMs = times;
+    playerTimesUpdatedAt = null;
+  }
 
   resetResignUI();
   $('drawPrompt').style.display = 'none';
