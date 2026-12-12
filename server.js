@@ -11,6 +11,8 @@ const TURN_TIME = 30000;
 const MAX_MOVE_GRACE_TIME = 2000;
 const DEFAULT_GAME_TIME_MINUTES = 5;
 const MAX_GAME_TIME_MINUTES = 60;
+const DEFAULT_MOVE_TIME_SECONDS = 0;
+const MAX_MOVE_TIME_SECONDS = 15;
 const rooms = {};
 
 app.use(express.static('public'));
@@ -147,6 +149,10 @@ io.on('connection', socket => {
     const gameTimeMinutes = Number.isFinite(requestedMinutes)
       ? Math.min(MAX_GAME_TIME_MINUTES, Math.max(1, Math.round(requestedMinutes)))
       : DEFAULT_GAME_TIME_MINUTES;
+    const requestedMoveTime = Number(payload?.moveTimeSeconds);
+    const moveTimeSeconds = Number.isFinite(requestedMoveTime)
+      ? Math.min(MAX_MOVE_TIME_SECONDS, Math.max(0, Math.round(requestedMoveTime)))
+      : DEFAULT_MOVE_TIME_SECONDS;
 
     if (!code) {
       code = generateCode();
@@ -178,6 +184,7 @@ io.on('connection', socket => {
           X: gameTimeMinutes * 60 * 1000,
           O: gameTimeMinutes * 60 * 1000
         },
+        moveTimeMs: moveTimeSeconds * 1000,
         lastMove: null,
         moves: []
       };
@@ -252,6 +259,7 @@ io.on('connection', socket => {
     }
 
     r.board[row][col] = player.symbol;
+    r.playerTimeRemaining[player.symbol] += r.moveTimeMs;
     r.lastMove = { row, col };
     r.moves.push({ row, col, symbol: player.symbol });
 
