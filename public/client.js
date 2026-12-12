@@ -304,7 +304,7 @@ function stopReplayPlayback() {
     clearInterval(replayInterval);
     replayInterval = null;
   }
-  $('replayPlayBtn').innerText = '⏯';
+  $('replayPlayBtn').innerText = 'Play';
 }
 
 function resetReplayUI() {
