@@ -93,11 +93,11 @@
           </div>
         </div>
         <div id="replayControls" style="display:none;">
-          <button title="Start" onclick="undoReplayToStart()">⏮</button>
-          <button title="Undo" onclick="undoReplayOne()">◀</button>
-          <button title="Move" onclick="playReplayOne()">▶</button>
-          <button title="End" onclick="skipReplayToEnd()">⏭</button>
-          <button id="replayPlayBtn" title="Play" onclick="toggleReplayPlayback()">⏯</button>
+          <button onclick="undoReplayToStart()">Start</button>
+          <button onclick="undoReplayOne()">Previous Move</button>
+          <button onclick="playReplayOne()">Next Move</button>
+          <button onclick="skipReplayToEnd()">End</button>
+          <button id="replayPlayBtn" onclick="toggleReplayPlayback()">Play</button>
         </div>
         <button id="drawBtn" onclick="offerDraw()">Offer Draw</button>
         <button id="localRestartBtn" onclick="startLocalGame()" style="display:none;">Restart</button>
