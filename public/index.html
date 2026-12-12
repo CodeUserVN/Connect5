@@ -35,8 +35,12 @@
     <div id="roomSetup">
       <input id="roomInput" placeholder="Room Code" />
       <label id="gameTimeSetting" for="gameTimeInput">
-        Total time per player (minutes)
+        Total time (minutes)
         <input id="gameTimeInput" type="number" min="1" max="60" step="1" value="5" />
+      </label>
+      <label id="moveTimeSetting" for="moveTimeInput">
+        Time added per move (seconds)
+        <input id="moveTimeInput" type="number" min="0" max="15" step="1" value="0" />
       </label>
     </div>
     <button onclick="joinOnline()" id="joinOnlineBtn">Join Online Game</button>
@@ -89,11 +93,11 @@
           </div>
         </div>
         <div id="replayControls" style="display:none;">
-          <button title="Undo to start" onclick="undoReplayToStart()">&lt;&lt;</button>
-          <button title="Undo one move" onclick="undoReplayOne()">&lt;</button>
-          <button title="Play one move" onclick="playReplayOne()">&gt;</button>
-          <button title="Skip to end" onclick="skipReplayToEnd()">&gt;&gt;</button>
-          <button id="replayPlayBtn" title="Play one move every second" onclick="toggleReplayPlayback()">▶</button>
+          <button title="Start" onclick="undoReplayToStart()">⏮</button>
+          <button title="Undo" onclick="undoReplayOne()">◀</button>
+          <button title="Move" onclick="playReplayOne()">▶</button>
+          <button title="End" onclick="skipReplayToEnd()">⏭</button>
+          <button id="replayPlayBtn" title="Play" onclick="toggleReplayPlayback()">⏯</button>
         </div>
         <button id="drawBtn" onclick="offerDraw()">Offer Draw</button>
         <button id="localRestartBtn" onclick="startLocalGame()" style="display:none;">Restart</button>
