@@ -362,14 +362,17 @@ io.on('connection', socket => {
         if (r.players.length === 2) {
           const loser = r.players[pIdx].symbol;
           const winner = loser === 'X' ? 'O' : 'X';
-          io.to(code).emit('gameOver', {
+          const gameOver = {
             winner,
             reason: `Player ${loser} disconnected. Player ${winner} wins!`,
             board: r.board,
             lastMove: r.lastMove,
             moves: r.moves,
             playerTimesMs: getPlayerTimes(r)
-          });
+          };
+          const remainingPlayer = r.players.find(player => player.id !== socket.id);
+          io.to(remainingPlayer.id).emit('gameOver', gameOver);
+          r.spectators.forEach(spectatorId => io.to(spectatorId).emit('gameOver', gameOver));
         }
         delete rooms[code];
         break;
