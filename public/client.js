@@ -71,7 +71,9 @@ function setMode(mode) {
 }
 
 function updateGameTimeSetting() {
-  $('gameTimeSetting').style.visibility = $('roomInput').value.trim() ? 'hidden' : 'visible';
+  const visibility = $('roomInput').value.trim() ? 'hidden' : 'visible';
+  $('gameTimeSetting').style.visibility = visibility;
+  $('moveTimeSetting').style.visibility = visibility;
 }
 
 $('roomInput').addEventListener('input', updateGameTimeSetting);
@@ -302,7 +304,7 @@ function stopReplayPlayback() {
     clearInterval(replayInterval);
     replayInterval = null;
   }
-  $('replayPlayBtn').innerText = '▶';
+  $('replayPlayBtn').innerText = '⏯';
 }
 
 function resetReplayUI() {
@@ -582,12 +584,20 @@ function joinOnline() {
     ? Math.min(60, Math.max(1, Math.round(requestedMinutes)))
     : 5;
   $('gameTimeInput').value = gameTimeMinutes;
+  const rawMoveTime = $('moveTimeInput').value.trim();
+  const requestedMoveTime = rawMoveTime ? Number(rawMoveTime) : 0;
+  const moveTimeSeconds = Number.isFinite(requestedMoveTime)
+    ? Math.min(15, Math.max(0, Math.round(requestedMoveTime)))
+    : 0;
+  $('moveTimeInput').value = moveTimeSeconds;
   $('gameTimeSetting').style.visibility = 'hidden';
+  $('moveTimeSetting').style.visibility = 'hidden';
   $('joinOnlineBtn').disabled = true;
   socket.emit('joinRoom', {
     roomCode,
     asSpectator: false,
-    gameTimeMinutes
+    gameTimeMinutes,
+    moveTimeSeconds
   });
 }
 
