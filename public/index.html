@@ -40,7 +40,7 @@
       </label>
       <label id="moveTimeSetting" for="moveTimeInput">
         Time added per move (seconds)
-        <input id="moveTimeInput" type="number" min="0" max="15" step="1" value="0" />
+        <input id="moveTimeInput" type="number" min="0" max="20" step="1" value="0" />
       </label>
     </div>
     <button onclick="joinOnline()" id="joinOnlineBtn">Join Online Game</button>
@@ -93,11 +93,11 @@
           </div>
         </div>
         <div id="replayControls" style="display:none;">
-          <button onclick="undoReplayToStart()">Start</button>
-          <button onclick="undoReplayOne()">Previous Move</button>
-          <button onclick="playReplayOne()">Next Move</button>
-          <button onclick="skipReplayToEnd()">End</button>
-          <button id="replayPlayBtn" onclick="toggleReplayPlayback()">Play</button>
+          <button title="Start" onclick="undoReplayToStart()">Start</button>
+          <button title="Undo" onclick="undoReplayOne()">Previous Move</button>
+          <button title="Move" onclick="playReplayOne()">Next Move</button>
+          <button title="End" onclick="skipReplayToEnd()">End</button>
+          <button id="replayPlayBtn" title="Play" onclick="toggleReplayPlayback()">Play</button>
         </div>
         <button id="drawBtn" onclick="offerDraw()">Offer Draw</button>
         <button id="localRestartBtn" onclick="startLocalGame()" style="display:none;">Restart</button>
