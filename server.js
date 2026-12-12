@@ -8,6 +8,9 @@ const io = new Server(server);
 
 const BOARD_SIZE = 20;
 const TURN_TIME = 30000;
+const MAX_MOVE_GRACE_TIME = 2000;
+const DEFAULT_GAME_TIME_MINUTES = 5;
+const MAX_GAME_TIME_MINUTES = 60;
 const rooms = {};
 
 app.use(express.static('public'));
@@ -27,33 +30,86 @@ function clearTimer(room) {
   }
 }
 
+function getPlayerTimes(room, now = Date.now()) {
+  const playerTimesMs = { ...room.playerTimeRemaining };
+  if (room.turnStartedAt && room.turn) {
+    const elapsedMs = Math.min(now, room.turnDeadline) - room.turnStartedAt;
+    playerTimesMs[room.turn] = Math.max(
+      0,
+      playerTimesMs[room.turn] - elapsedMs
+    );
+  }
+  return playerTimesMs;
+}
+
+function getMoveGraceTime(player) {
+  const pingMs = Number(player?.ping);
+  return Number.isFinite(pingMs)
+    ? Math.min(MAX_MOVE_GRACE_TIME, Math.max(0, Math.ceil(pingMs / 2)))
+    : 0;
+}
+
+function updateTurnGraceTime(room) {
+  const activePlayer = room.players.find(player => player.symbol === room.turn);
+  const graceTime = room.playerTimeRemaining[room.turn] > TURN_TIME
+    ? getMoveGraceTime(activePlayer)
+    : 0;
+  room.turnGraceMs = Math.max(room.turnGraceMs, graceTime);
+  room.turnGraceDeadline = room.turnDeadline + room.turnGraceMs;
+}
+
+function finishTimedOutGame(code, room, now = Date.now()) {
+  const playerTimesMs = getPlayerTimes(room, now);
+  room.playerTimeRemaining = playerTimesMs;
+  clearTimer(room);
+
+  const loser = room.turn;
+  const winner = loser === 'X' ? 'O' : 'X';
+  const reason = playerTimesMs[loser] === 0
+    ? `Player ${loser} ran out of time. Player ${winner} wins!`
+    : `Player ${loser} took too long to move. Player ${winner} wins!`;
+
+  io.to(code).emit('gameOver', {
+    winner,
+    reason,
+    board: room.board,
+    lastMove: room.lastMove,
+    moves: room.moves,
+    playerTimesMs
+  });
+  delete rooms[code];
+}
+
 function startTimer(code) {
   const room = rooms[code];
   if (!room) return;
 
   clearTimer(room);
-  room.turnDeadline = Date.now() + TURN_TIME;
-  io.to(code).emit('timerUpdate', { remainingMs: TURN_TIME, turn: room.turn });
+  const now = Date.now();
+  room.turnStartedAt = now;
+  room.turnDeadline = now + Math.min(TURN_TIME, room.playerTimeRemaining[room.turn]);
+  room.turnGraceMs = 0;
+  updateTurnGraceTime(room);
+  io.to(code).emit('timerUpdate', {
+    remainingMs: room.turnDeadline - now,
+    turn: room.turn,
+    playerTimesMs: getPlayerTimes(room, now)
+  });
 
   room.timerInterval = setInterval(() => {
     const r = rooms[code];
     if (!r || r.players.length < 2) return clearTimer(r);
 
-    const remainingMs = Math.max(0, r.turnDeadline - Date.now());
-    if (remainingMs === 0) {
-      clearTimer(r);
-      const loser = r.turn;
-      const winner = loser === 'X' ? 'O' : 'X';
-      io.to(code).emit('gameOver', {
-        winner,
-        reason: `Player ${loser} timed out. Player ${winner} wins!`,
-        board: r.board,
-        lastMove: r.lastMove,
-        moves: r.moves
-      });
-      delete rooms[code];
+    const now = Date.now();
+    const remainingMs = Math.max(0, r.turnDeadline - now);
+    if (now >= r.turnGraceDeadline) {
+      finishTimedOutGame(code, r, now);
     } else {
-      io.to(code).emit('timerUpdate', { remainingMs, turn: r.turn });
+      io.to(code).emit('timerUpdate', {
+        remainingMs,
+        turn: r.turn,
+        playerTimesMs: getPlayerTimes(r, now)
+      });
     }
   }, 200);
 }
@@ -87,6 +143,10 @@ io.on('connection', socket => {
   socket.on('joinRoom', payload => {
     let code = (typeof payload === 'string' ? payload : payload?.roomCode || '').trim();
     const asSpectator = Boolean(payload?.asSpectator);
+    const requestedMinutes = Number(payload?.gameTimeMinutes);
+    const gameTimeMinutes = Number.isFinite(requestedMinutes)
+      ? Math.min(MAX_GAME_TIME_MINUTES, Math.max(1, Math.round(requestedMinutes)))
+      : DEFAULT_GAME_TIME_MINUTES;
 
     if (!code) {
       code = generateCode();
@@ -110,7 +170,14 @@ io.on('connection', socket => {
         spectators: [],
         turn: 'X',
         turnDeadline: null,
+        turnStartedAt: null,
+        turnGraceMs: 0,
+        turnGraceDeadline: null,
         timerInterval: null,
+        playerTimeRemaining: {
+          X: gameTimeMinutes * 60 * 1000,
+          O: gameTimeMinutes * 60 * 1000
+        },
         lastMove: null,
         moves: []
       };
@@ -144,6 +211,7 @@ io.on('connection', socket => {
       spectatorCount: r.spectators.length,
       turn: r.turn,
       remainingMs: r.turnDeadline ? Math.max(0, r.turnDeadline - Date.now()) : TURN_TIME,
+      playerTimesMs: getPlayerTimes(r),
       moves: r.moves
     });
     io.to(code).emit('pingUpdate', r.players);
@@ -167,6 +235,22 @@ io.on('connection', socket => {
     const player = r.players.find(p => p.id === socket.id);
     if (!player || player.symbol !== r.turn || r.board[row][col]) return;
 
+    const now = Date.now();
+    if (now >= r.turnGraceDeadline) {
+      finishTimedOutGame(roomCode, r, now);
+      return;
+    }
+
+    const elapsedMs = Math.min(now, r.turnDeadline) - r.turnStartedAt;
+    r.playerTimeRemaining[r.turn] = Math.max(
+      0,
+      r.playerTimeRemaining[r.turn] - elapsedMs
+    );
+    if (r.playerTimeRemaining[r.turn] === 0) {
+      finishTimedOutGame(roomCode, r, now);
+      return;
+    }
+
     r.board[row][col] = player.symbol;
     r.lastMove = { row, col };
     r.moves.push({ row, col, symbol: player.symbol });
@@ -174,12 +258,14 @@ io.on('connection', socket => {
     const winningCells = findWinningCells(r.board, row, col, player.symbol);
     if (winningCells.length) {
       clearTimer(r);
+      r.turnStartedAt = null;
       io.to(roomCode).emit('gameOver', {
         winner: player.symbol,
         reason: `Player ${player.symbol} wins!`,
         board: r.board,
         lastMove: r.lastMove,
         moves: r.moves,
+        playerTimesMs: getPlayerTimes(r),
         winningCells
       });
       delete rooms[roomCode];
@@ -191,7 +277,8 @@ io.on('connection', socket => {
         players: r.players,
         spectatorCount: r.spectators.length,
         turn: r.turn,
-        remainingMs: TURN_TIME,
+        remainingMs: Math.max(0, r.turnDeadline - Date.now()),
+        playerTimesMs: getPlayerTimes(r),
         lastMove: r.lastMove,
         moves: r.moves
       });
@@ -212,7 +299,8 @@ io.on('connection', socket => {
       reason: `Player ${player.symbol} resigned. Player ${winner} wins!`,
       board: r.board,
       lastMove: r.lastMove,
-      moves: r.moves
+      moves: r.moves,
+      playerTimesMs: getPlayerTimes(r)
     });
     delete rooms[code];
   });
@@ -233,7 +321,8 @@ io.on('connection', socket => {
         reason: 'Match ended in a Draw by agreement!',
         board: r.board,
         lastMove: r.lastMove,
-        moves: r.moves
+        moves: r.moves,
+        playerTimesMs: getPlayerTimes(r)
       });
       delete rooms[roomCode];
     } else {
@@ -250,6 +339,9 @@ io.on('connection', socket => {
     const player = r?.players.find(x => x.id === socket.id);
     if (player) {
       player.ping = ping;
+      if (r.turnDeadline && player.symbol === r.turn) {
+        updateTurnGraceTime(r);
+      }
       io.to(roomCode).emit('pingUpdate', r.players);
     }
   });
@@ -267,7 +359,8 @@ io.on('connection', socket => {
             reason: `Player ${loser} disconnected. Player ${winner} wins!`,
             board: r.board,
             lastMove: r.lastMove,
-            moves: r.moves
+            moves: r.moves,
+            playerTimesMs: getPlayerTimes(r)
           });
         }
         delete rooms[code];
