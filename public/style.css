@@ -33,6 +33,100 @@ body {
   transition: 0.2s;
 }
 
+#accountPanel {
+  position: absolute;
+  top: 16px;
+  right: 20px;
+  z-index: 10;
+  max-width: calc(100% - 32px);
+}
+
+.account-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+#accountProfile {
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+
+.account-name-line { display: flex; align-items: baseline; gap: 6px; }
+#accountUsername, .account-note { opacity: 0.72; font-size: 13px; }
+#accountUsername { display: block; }
+.account-rating { white-space: nowrap; }
+.signout-control { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+#signoutConfirmStep { align-items: center; gap: 6px; white-space: nowrap; }
+#signoutMessage { margin: 0; color: var(--x); font-size: 12px; }
+#authForms {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: min(340px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 18px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+
+#settingsBtn {
+  position: fixed;
+  bottom: 16px;
+  left: 16px;
+  z-index: 20;
+}
+
+#settingsMenu {
+  position: fixed;
+  bottom: 64px;
+  left: 16px;
+  z-index: 20;
+  width: min(360px, calc(100vw - 32px));
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 18px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+
+.settings-heading { margin: 0 24px 12px 0; }
+.settings-heading h2 { margin: 0; font-size: 18px; }
+#themeBtn { width: 100%; margin-bottom: 14px; }
+#accountSettingsSection h3 { margin: 0 0 10px; font-size: 16px; }
+#deleteAccountBtn { width: 100%; margin-top: 12px; }
+.delete-actions { display: flex; gap: 8px; margin-top: 10px; }
+.delete-actions button { flex: 1; }
+#deleteConfirmStep p, #deleteCredentialsForm > p { font-size: 13px; line-height: 1.4; }
+#deleteMessage { min-height: 18px; margin: 10px 0 0; color: var(--x); font-size: 13px; }
+
+.auth-close {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  padding: 4px 9px;
+  box-shadow: none;
+}
+
+#accountPanel form, #accountSettingsSection form { display: flex; flex-direction: column; gap: 10px; }
+#accountPanel form h2 { margin: 0 24px 2px 0; font-size: 18px; }
+#accountPanel form label, #accountSettingsSection form label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
+#accountPanel form input, #accountSettingsSection form input { width: 100%; box-sizing: border-box; }
+#accountPanel form button, #accountSettingsSection form button { margin-top: 2px; }
+#authMessage, #profileMessage { min-height: 18px; margin: 10px 0 0; color: var(--x); font-size: 13px; }
+.account-note { margin: 12px 0 0; line-height: 1.4; }
+
 .ping-row, #controls, #matchActions, #resignArea, #resignConfirmBox, #replayControls, #modeSelect {
   display: flex;
   align-items: center;
@@ -81,7 +175,7 @@ body {
 
 #controls {
   display: none;
-  grid-template-columns: max-content 225px max-content max-content;
+  grid-template-columns: max-content 225px max-content;
   grid-template-rows: auto auto auto;
   align-items: start;
   column-gap: 10px;
@@ -90,30 +184,32 @@ body {
 }
 #roomSetup { display: contents; }
 #roomInput { grid-column: 2; grid-row: 1; width: 195px; }
-#gameTimeSetting {
+#timeSettings {
   display: flex;
+  flex-direction: column;
   grid-column: 1 / -1;
   grid-row: 2;
-  align-items: center;
-  gap: 6px;
+  gap: 10px;
   justify-self: center;
-  font-size: 13px;
-  white-space: nowrap;
+  width: min(360px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 12px 14px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
 }
-#moveTimeSetting {
+#gameTimeSetting, #moveTimeSetting {
   display: flex;
-  grid-column: 1 / -1;
-  grid-row: 3;
   align-items: center;
-  gap: 6px;
-  justify-self: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
   font-size: 13px;
-  white-space: nowrap;
 }
 #gameTimeInput, #moveTimeInput { width: 58px; padding: 8px; }
 #menuBtn { grid-column: 1; grid-row: 1; }
 #joinOnlineBtn { grid-column: 3; grid-row: 1; }
-#themeBtn { grid-column: 4; grid-row: 1; }
 
 input, button {
   padding: 8px 14px;
