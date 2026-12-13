@@ -2,6 +2,8 @@ const socket = io();
 const $ = id => document.getElementById(id);
 
 const BOARD_SIZE = 20;
+let currentUser = null;
+let accountVersion = 0;
 let currentMode = '';
 let localBoard = Array(BOARD_SIZE).fill(null).map(() => Array(BOARD_SIZE).fill(null));
 let localTurn = 'X';
@@ -11,6 +13,7 @@ let localLastMove = null;
 let currentRoom = '';
 let pendingSpectateRoom = '';
 let mySymbol = '';
+let onlinePlayerNames = { X: 'Guest', O: 'Guest' };
 let onlineGameEnded = false;
 let localDeadline = null;
 let activeTurnSymbol = null;
@@ -26,6 +29,202 @@ let replayMoves = [];
 let replayIndex = 0;
 let replayInterval = null;
 
+function resetDeleteConfirmation() {
+  $('deleteConfirmStep').style.display = 'none';
+  $('deleteCredentialsForm').style.display = 'none';
+  $('deleteCredentialsForm').reset();
+  $('deleteMessage').innerText = '';
+}
+
+function resetSignoutConfirmation() {
+  $('signoutBtn').style.display = 'inline-block';
+  $('signoutConfirmStep').style.display = 'none';
+  $('signoutMessage').innerText = '';
+}
+
+function updateAccount(user) {
+  resetDeleteConfirmation();
+  resetSignoutConfirmation();
+  currentUser = user;
+  $('accountActions').style.display = user ? 'none' : 'flex';
+  $('accountProfile').style.display = user ? 'flex' : 'none';
+  $('accountSettingsSection').style.display = user ? 'block' : 'none';
+  $('settingsAccountHint').style.display = user ? 'none' : 'block';
+  $('authForms').style.display = 'none';
+  $('accountDisplayName').innerText = user?.displayName || '';
+  $('accountUsername').innerText = user ? `@${user.username}` : '';
+  $('accountRating').innerText = user?.rating ?? 1400;
+  $('authMessage').innerText = '';
+  if (user) {
+    fillProfileForm(user);
+  } else {
+    $('profileDisplayName').value = '';
+    $('profileUsername').value = '';
+    $('profileUsername').disabled = false;
+  }
+}
+
+function fillProfileForm(user) {
+  const usernameInput = $('profileUsername');
+  const usernameChangeAvailableAt = user.usernameChangeAvailableAt || 0;
+  const canChangeUsername = Date.now() >= usernameChangeAvailableAt;
+  $('profileDisplayName').value = user.displayName;
+  usernameInput.value = user.username;
+  usernameInput.disabled = !canChangeUsername;
+  $('usernameCooldownNote').innerText = canChangeUsername
+    ? 'Username can be changed once every 30 days.'
+    : `Username can be changed after ${new Date(usernameChangeAvailableAt).toLocaleDateString()}.`;
+}
+
+function showAuthForm(mode) {
+  $('authForms').style.display = 'block';
+  $('settingsMenu').style.display = 'none';
+  $('settingsBtn').setAttribute('aria-expanded', 'false');
+  $('signinForm').style.display = mode === 'signin' ? 'flex' : 'none';
+  $('signupForm').style.display = mode === 'signup' ? 'flex' : 'none';
+  $('authMessage').innerText = '';
+}
+
+$('closeAuthBtn').addEventListener('click', () => {
+  $('authForms').style.display = 'none';
+});
+
+$('settingsBtn').addEventListener('click', () => {
+  const opening = $('settingsMenu').style.display === 'none';
+  $('settingsMenu').style.display = opening ? 'block' : 'none';
+  $('settingsBtn').setAttribute('aria-expanded', String(opening));
+  if (opening && currentUser) {
+    fillProfileForm(currentUser);
+    $('profileMessage').innerText = '';
+  }
+});
+$('settingsCloseBtn').addEventListener('click', () => {
+  $('settingsMenu').style.display = 'none';
+  $('settingsBtn').setAttribute('aria-expanded', 'false');
+});
+$('deleteAccountBtn').addEventListener('click', () => {
+  resetDeleteConfirmation();
+  $('deleteConfirmStep').style.display = 'block';
+});
+$('cancelDeleteBtn').addEventListener('click', resetDeleteConfirmation);
+$('continueDeleteBtn').addEventListener('click', () => {
+  $('deleteConfirmStep').style.display = 'none';
+  $('deleteCredentialsForm').style.display = 'flex';
+  $('deleteCredentialsForm').reset();
+  $('deleteCredentialsForm').querySelector('[name="username"]').focus();
+});
+$('cancelCredentialsBtn').addEventListener('click', resetDeleteConfirmation);
+$('profileForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
+  try {
+    const response = await fetch('/api/profile', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Could not save profile changes.');
+    accountVersion++;
+    updateAccount(result.user);
+    socket.emit('profileUpdated');
+    $('profileMessage').innerText = 'Profile updated.';
+  } catch (error) {
+    $('profileMessage').innerText = error.message;
+  }
+});
+$('deleteCredentialsForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
+  try {
+    const response = await fetch('/api/account/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Could not delete the account.');
+    accountVersion++;
+    updateAccount(null);
+    $('settingsMenu').style.display = 'block';
+    $('settingsBtn').setAttribute('aria-expanded', 'true');
+    $('settingsAccountHint').innerText = result.warning
+      || 'Account deleted. Its username is available again.';
+    socket.disconnect();
+    socket.connect();
+  } catch (error) {
+    $('deleteMessage').innerText = error.message;
+  }
+});
+
+async function loadAccount() {
+  const version = accountVersion;
+  try {
+    const response = await fetch('/api/me');
+    if (!response.ok) throw new Error('Could not load your account.');
+    const { user } = await response.json();
+    if (version === accountVersion) updateAccount(user);
+  } catch (error) {
+    if (version === accountVersion) $('authMessage').innerText = error.message;
+  }
+}
+
+async function submitAccountForm(event, endpoint) {
+  event.preventDefault();
+  if (currentMode === 'online' && currentRoom && !onlineGameEnded) {
+    $('authMessage').innerText = 'Leave your online room before changing accounts.';
+    return;
+  }
+
+  const form = event.currentTarget;
+  const payload = Object.fromEntries(new FormData(form).entries());
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Could not sign in.');
+    accountVersion++;
+    updateAccount(result.user);
+    socket.disconnect();
+    socket.connect();
+    form.reset();
+  } catch (error) {
+    $('authMessage').innerText = error.message;
+  }
+}
+
+$('signinForm').addEventListener('submit', event => submitAccountForm(event, '/api/signin'));
+$('signupForm').addEventListener('submit', event => submitAccountForm(event, '/api/signup'));
+$('showSigninBtn').addEventListener('click', () => showAuthForm('signin'));
+$('showSignupBtn').addEventListener('click', () => showAuthForm('signup'));
+$('signoutBtn').addEventListener('click', () => {
+  $('signoutBtn').style.display = 'none';
+  $('signoutConfirmStep').style.display = 'flex';
+  $('signoutMessage').innerText = '';
+});
+$('cancelSignoutBtn').addEventListener('click', resetSignoutConfirmation);
+$('confirmSignoutBtn').addEventListener('click', async () => {
+  if (currentMode === 'online' && currentRoom && !onlineGameEnded) {
+    $('signoutMessage').innerText = 'Leave your online room before changing accounts.';
+    return;
+  }
+
+  try {
+    const response = await fetch('/api/signout', { method: 'POST' });
+    if (!response.ok) throw new Error('Could not sign out.');
+    accountVersion++;
+    updateAccount(null);
+    socket.disconnect();
+    socket.connect();
+  } catch (error) {
+    $('signoutMessage').innerText = error.message;
+  }
+});
+loadAccount();
+
 if (localStorage.getItem('theme') === 'dark') {
   document.body.classList.add('dark');
   $('themeBtn').innerText = '☀️ Light Mode';
@@ -39,6 +238,8 @@ function toggleTheme() {
 
 function setMode(mode) {
   currentMode = mode;
+  $('accountPanel').style.display = mode === 'online' ? 'block' : 'none';
+  $('authForms').style.display = 'none';
   $('modeSelect').style.display = 'none';
   $('controls').style.display = mode === 'local' ? 'flex' : 'grid';
 
@@ -72,8 +273,7 @@ function setMode(mode) {
 
 function updateGameTimeSetting() {
   const visibility = $('roomInput').value.trim() ? 'hidden' : 'visible';
-  $('gameTimeSetting').style.visibility = visibility;
-  $('moveTimeSetting').style.visibility = visibility;
+  $('timeSettings').style.visibility = visibility;
 }
 
 $('roomInput').addEventListener('input', updateGameTimeSetting);
@@ -84,6 +284,7 @@ function backToMenu() {
     socket.emit('cancelWait', currentRoom);
   }
   currentMode = '';
+  $('accountPanel').style.display = 'block';
   currentRoom = '';
   mySymbol = '';
   localDeadline = activeTurnSymbol = turnDurationMs = null;
@@ -196,9 +397,10 @@ function renderClock() {
 
   const isSpec = !mySymbol;
   const bottomSymbol = isSpec ? 'X' : mySymbol;
+  const topSymbol = bottomSymbol === 'X' ? 'O' : 'X';
 
-  $('timerLabelTop').innerText = isSpec ? 'Player O' : 'Opponent';
-  $('timerLabelBottom').innerText = isSpec ? 'Player X' : 'You';
+  $('timerLabelTop').innerText = `${onlinePlayerNames[topSymbol]} (${topSymbol})`;
+  $('timerLabelBottom').innerText = `${onlinePlayerNames[bottomSymbol]} (${bottomSymbol})`;
 
   const bBox = $('myTimerBox');
   const tBox = $('oppTimerBox');
@@ -213,7 +415,6 @@ function renderClock() {
   const isMyTurn = activeTurnSymbol === bottomSymbol;
   const hasActiveTurn = Boolean(activeTurnSymbol && localDeadline);
   const elapsedSinceSync = playerTimesUpdatedAt ? now - playerTimesUpdatedAt : 0;
-  const topSymbol = bottomSymbol === 'X' ? 'O' : 'X';
   const bottomMs = Math.max(
     0,
     playerTimesMs[bottomSymbol] - (hasActiveTurn && isMyTurn ? elapsedSinceSync : 0)
@@ -560,6 +761,7 @@ function toggleReplayPlayback() {
 function joinOnline() {
   resetReplayUI();
   pendingSpectateRoom = '';
+  onlinePlayerNames = { X: 'Guest', O: 'Guest' };
   onlineGameEnded = false;
   localDeadline = activeTurnSymbol = turnDurationMs = null;
   playerTimesMs = playerTimesUpdatedAt = null;
@@ -594,8 +796,7 @@ function joinOnline() {
     ? Math.round(requestedMoveTime)
     : 0;
   $('moveTimeInput').value = moveTimeSeconds;
-  $('gameTimeSetting').style.visibility = 'hidden';
-  $('moveTimeSetting').style.visibility = 'hidden';
+  $('timeSettings').style.visibility = 'hidden';
   $('joinOnlineBtn').disabled = true;
   socket.emit('joinRoom', {
     roomCode,
@@ -696,12 +897,35 @@ socket.on('roomFullPrompt', code => {
   $('status').innerText = 'Room is full';
 });
 
+socket.on('joinError', message => {
+  $('joinOnlineBtn').disabled = false;
+  $('status').innerText = message;
+});
+
 socket.on('playerAssigned', ({ symbol, roomCode }) => {
   currentRoom = roomCode || $('roomInput').value.trim();
   $('roomInput').value = currentRoom;
   mySymbol = symbol || '';
   $('matchActions').style.display = mySymbol ? 'flex' : 'none';
   renderClock();
+});
+
+socket.on('playerNameUpdate', ({ symbol, displayName }) => {
+  if (symbol !== 'X' && symbol !== 'O') return;
+  onlinePlayerNames[symbol] = displayName || 'Guest';
+  renderClock();
+  if (currentMode === 'online' && !onlineGameEnded && $('gameArea').style.display === 'flex') {
+    $('status').innerText =
+      `${onlinePlayerNames.X} (X) vs ${onlinePlayerNames.O} (O) | Turn: ${activeTurnSymbol}`;
+  }
+});
+
+socket.on('accountDeleted', () => {
+  accountVersion++;
+  updateAccount(null);
+  $('settingsMenu').style.display = 'block';
+  $('settingsBtn').setAttribute('aria-expanded', 'true');
+  $('settingsAccountHint').innerText = 'This account was deleted from another session.';
 });
 
 socket.on('spectatorUpdate', count => {
@@ -753,9 +977,13 @@ socket.on('drawDeclined', () => {
 socket.on('gameState', room => {
   if (currentMode !== 'online') return;
 
+  room.players.forEach(player => {
+    onlinePlayerNames[player.symbol] = player.displayName || 'Guest';
+  });
   $('spectatorCount').innerText = room.spectatorCount ?? 0;
 
   if (room.players.length < 2) {
+    $('accountPanel').style.display = 'block';
     $('waitScreen').style.display = 'block';
     $('gameArea').style.display = 'none';
     $('status').innerText = 'Waiting for opponent...';
@@ -763,13 +991,15 @@ socket.on('gameState', room => {
     return;
   }
 
+  $('accountPanel').style.display = 'none';
   $('waitScreen').style.display = 'none';
   $('gameArea').style.display = 'flex';
 
   syncTurn(room.remainingMs, room.turn);
   syncGameTimes(room.playerTimesMs);
 
-  $('status').innerText = `You: ${mySymbol || 'Spectator'} | Turn: ${room.turn}`;
+  $('status').innerText =
+    `${onlinePlayerNames.X} (X) vs ${onlinePlayerNames.O} (O) | Turn: ${room.turn}`;
 
   onlineLastMove = room.lastMove || null;
   onlineWinningCells = [];
@@ -777,9 +1007,19 @@ socket.on('gameState', room => {
   renderOnlineBoard(room.board, room.turn, onlineLastMove);
 });
 
-socket.on('gameOver', ({ reason, board, lastMove, moves, winningCells, playerTimesMs: times }) => {
+socket.on('gameOver', ({
+  reason,
+  board,
+  lastMove,
+  moves,
+  winningCells,
+  playerTimesMs: times,
+  ratingResults = [],
+  ratingError = false
+}) => {
   if (currentMode !== 'online') return;
 
+  $('accountPanel').style.display = 'none';
   $('waitScreen').style.display = 'none';
   $('gameArea').style.display = 'flex';
   resetReplayUI();
@@ -788,7 +1028,24 @@ socket.on('gameOver', ({ reason, board, lastMove, moves, winningCells, playerTim
   onlineLastMove = lastMove || onlineLastMove;
   onlineWinningCells = winningCells || [];
   onlineMoves = moves || onlineMoves;
-  onlineGameResultText = reason;
+  onlineGameResultText = reason.replace(
+    /Player ([XO])/g,
+    (_, symbol) => `${onlinePlayerNames[symbol]} (${symbol})`
+  );
+  let resultText = onlineGameResultText;
+  if (ratingError) {
+    resultText += ' Elo could not be saved; please contact the game administrator.';
+  } else if (ratingResults.length) {
+    const result = ratingResults.find(item => item.username === currentUser?.username);
+    if (result) {
+      const previousRating = currentUser.rating;
+      const change = result.change >= 0 ? `+${result.change}` : String(result.change);
+      updateAccount({ ...currentUser, rating: result.rating, ratedGames: currentUser.ratedGames + 1 });
+      resultText += ` Your Elo: ${previousRating} → ${result.rating} (${change}).`;
+    }
+  } else if (currentUser && mySymbol) {
+    resultText += ' Unrated match: both players must be signed in for Elo.';
+  }
   if (times) {
     playerTimesMs = times;
     playerTimesUpdatedAt = null;
@@ -805,7 +1062,7 @@ socket.on('gameOver', ({ reason, board, lastMove, moves, winningCells, playerTim
   renderClock();
   renderOnlineBoard(board, null, onlineLastMove, onlineWinningCells);
 
-  $('status').innerText = reason;
+  $('status').innerText = resultText;
 });
 
 function renderOnlineBoard(board, currentTurn, lastMove = null, winningCells = []) {
