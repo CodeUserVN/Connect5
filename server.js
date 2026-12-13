@@ -4,6 +4,7 @@ const { Server } = require('socket.io');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { Pool } = require('pg');
 
 const app = express();
 const server = http.createServer(app);
@@ -23,25 +24,14 @@ const SESSION_LIFETIME_MS = SESSION_MAX_AGE_SECONDS * 1000;
 const USERNAME_CHANGE_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
 const users = new Map();
 const sessions = new Map();
+const pool = process.env.DATABASE_URL
+  ? new Pool({ connectionString: process.env.DATABASE_URL })
+  : null;
 
-fs.mkdirSync(DATA_DIR, { recursive: true });
-if (fs.existsSync(USERS_FILE)) {
-  for (const user of JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'))) {
-    users.set(user.id, user);
-  }
-}
-if (fs.existsSync(SESSIONS_FILE)) {
-  for (const [token, session] of JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8'))) {
-    if (
-      /^[a-f0-9]{64}$/.test(token) &&
-      session &&
-      users.has(session.userId) &&
-      Number.isFinite(session.expiresAt) &&
-      session.expiresAt > Date.now()
-    ) {
-      sessions.set(token, session);
-    }
-  }
+if (pool) {
+  pool.on('error', error => console.error('Unexpected database error:', error));
+} else {
+  console.warn('DATABASE_URL is unset; account data will use local JSON files.');
 }
 
 app.use(express.json({ limit: '10kb' }));
@@ -57,16 +47,150 @@ const DEFAULT_MOVE_TIME_SECONDS = 0;
 const MAX_MOVE_TIME_SECONDS = 20;
 const rooms = {};
 
-function saveUsers() {
+async function initializeStorage() {
+  if (!pool) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (fs.existsSync(USERS_FILE)) {
+      for (const user of JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'))) {
+        users.set(user.id, user);
+      }
+    }
+    if (fs.existsSync(SESSIONS_FILE)) {
+      for (const [token, session] of JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8'))) {
+        if (
+          /^[a-f0-9]{64}$/.test(token) &&
+          session &&
+          users.has(session.userId) &&
+          Number.isFinite(session.expiresAt) &&
+          session.expiresAt > Date.now()
+        ) {
+          sessions.set(token, session);
+        }
+      }
+    }
+    return;
+  }
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS c5_users (
+      id TEXT PRIMARY KEY,
+      display_name TEXT NOT NULL,
+      username TEXT NOT NULL UNIQUE,
+      username_changed_at BIGINT NOT NULL,
+      password_salt TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      rating DOUBLE PRECISION NOT NULL,
+      rated_games INTEGER NOT NULL
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS c5_sessions (
+      token TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES c5_users(id) ON DELETE CASCADE,
+      expires_at BIGINT NOT NULL
+    )
+  `);
+  await pool.query('DELETE FROM c5_sessions WHERE expires_at <= $1', [Date.now()]);
+
+  const [userResult, sessionResult] = await Promise.all([
+    pool.query('SELECT * FROM c5_users'),
+    pool.query('SELECT token, user_id, expires_at FROM c5_sessions')
+  ]);
+  for (const row of userResult.rows) {
+    users.set(row.id, {
+      id: row.id,
+      displayName: row.display_name,
+      username: row.username,
+      usernameChangedAt: Number(row.username_changed_at),
+      passwordSalt: row.password_salt,
+      passwordHash: row.password_hash,
+      rating: Number(row.rating),
+      ratedGames: row.rated_games
+    });
+  }
+  for (const row of sessionResult.rows) {
+    sessions.set(row.token, {
+      userId: row.user_id,
+      expiresAt: Number(row.expires_at)
+    });
+  }
+}
+
+async function saveUsers(usersToSave = Array.from(users.values())) {
+  if (pool) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      for (const user of usersToSave) {
+        await client.query(`
+          INSERT INTO c5_users (
+            id, display_name, username, username_changed_at,
+            password_salt, password_hash, rating, rated_games
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          ON CONFLICT (id) DO UPDATE SET
+            display_name = EXCLUDED.display_name,
+            username = EXCLUDED.username,
+            username_changed_at = EXCLUDED.username_changed_at,
+            password_salt = EXCLUDED.password_salt,
+            password_hash = EXCLUDED.password_hash,
+            rating = EXCLUDED.rating,
+            rated_games = EXCLUDED.rated_games
+        `, [
+          user.id,
+          user.displayName,
+          user.username,
+          user.usernameChangedAt || 0,
+          user.passwordSalt,
+          user.passwordHash,
+          user.rating,
+          user.ratedGames
+        ]);
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+    return;
+  }
+
   const temporaryFile = `${USERS_FILE}.tmp`;
   fs.writeFileSync(temporaryFile, JSON.stringify(Array.from(users.values()), null, 2));
   fs.renameSync(temporaryFile, USERS_FILE);
 }
 
-function saveSessions() {
+async function saveSession(token, session) {
+  if (pool) {
+    await pool.query(`
+      INSERT INTO c5_sessions (token, user_id, expires_at)
+      VALUES ($1, $2, $3)
+      ON CONFLICT (token) DO UPDATE SET
+        user_id = EXCLUDED.user_id,
+        expires_at = EXCLUDED.expires_at
+    `, [token, session.userId, session.expiresAt]);
+    return;
+  }
+  await saveSessions();
+}
+
+async function saveSessions() {
   const temporaryFile = `${SESSIONS_FILE}.tmp`;
   fs.writeFileSync(temporaryFile, JSON.stringify(Array.from(sessions.entries()), null, 2));
   fs.renameSync(temporaryFile, SESSIONS_FILE);
+}
+
+async function deleteSession(token) {
+  if (pool) {
+    await pool.query('DELETE FROM c5_sessions WHERE token = $1', [token]);
+    return;
+  }
+  await saveSessions();
+}
+
+async function deleteUser(userId) {
+  await pool.query('DELETE FROM c5_users WHERE id = $1', [userId]);
 }
 
 function getSessionToken(cookieHeader = '') {
@@ -104,14 +228,15 @@ function setSessionCookie(req, res, token) {
   );
 }
 
-function createSession(user, req, res) {
+async function createSession(user, req, res) {
   const token = crypto.randomBytes(32).toString('hex');
   sessions.set(token, {
     userId: user.id,
     expiresAt: Date.now() + SESSION_LIFETIME_MS
   });
+  const session = sessions.get(token);
   try {
-    saveSessions();
+    await saveSession(token, session);
   } catch (error) {
     sessions.delete(token);
     throw error;
@@ -140,7 +265,7 @@ app.get('/api/me', (req, res) => {
   res.json({ user: user ? publicUser(user) : null });
 });
 
-app.patch('/api/profile', (req, res) => {
+app.patch('/api/profile', async (req, res) => {
   const user = getUserFromCookie(req.headers.cookie || '');
   if (!user) return res.status(401).json({ error: 'Sign in to edit your profile.' });
 
@@ -189,7 +314,7 @@ app.patch('/api/profile', (req, res) => {
   }
 
   try {
-    saveUsers();
+    await saveUsers([user]);
   } catch (error) {
     Object.assign(user, previous);
     console.error('Could not save profile changes:', error);
@@ -199,7 +324,7 @@ app.patch('/api/profile', (req, res) => {
   res.json({ user: publicUser(user) });
 });
 
-app.post('/api/signup', (req, res) => {
+app.post('/api/signup', async (req, res) => {
   const payload = req.body || {};
   if (!validSignup(payload)) {
     return res.status(400).json({
@@ -226,7 +351,7 @@ app.post('/api/signup', (req, res) => {
 
   users.set(user.id, user);
   try {
-    saveUsers();
+    await saveUsers([user]);
   } catch (error) {
     users.delete(user.id);
     console.error('Could not save new account:', error);
@@ -234,7 +359,7 @@ app.post('/api/signup', (req, res) => {
   }
 
   try {
-    createSession(user, req, res);
+    await createSession(user, req, res);
   } catch (error) {
     console.error('Could not save account session:', error);
     return res.status(500).json({ error: 'Your account was created, but sign-in could not be saved. Please sign in.' });
@@ -242,7 +367,7 @@ app.post('/api/signup', (req, res) => {
   res.status(201).json({ user: publicUser(user) });
 });
 
-app.post('/api/signin', (req, res) => {
+app.post('/api/signin', async (req, res) => {
   const username = typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   if (password.length > 128) {
@@ -258,7 +383,7 @@ app.post('/api/signin', (req, res) => {
   }
 
   try {
-    createSession(user, req, res);
+    await createSession(user, req, res);
   } catch (error) {
     console.error('Could not save account session:', error);
     return res.status(500).json({ error: 'Could not save your sign-in. Please try again.' });
@@ -266,13 +391,13 @@ app.post('/api/signin', (req, res) => {
   res.json({ user: publicUser(user) });
 });
 
-app.post('/api/signout', (req, res) => {
+app.post('/api/signout', async (req, res) => {
   const token = getSessionToken(req.headers.cookie || '');
   const session = sessions.get(token);
   if (session) {
     sessions.delete(token);
     try {
-      saveSessions();
+      await deleteSession(token);
     } catch (error) {
       sessions.set(token, session);
       console.error('Could not revoke account session:', error);
@@ -283,7 +408,7 @@ app.post('/api/signout', (req, res) => {
   res.json({ user: null });
 });
 
-app.post('/api/account/delete', (req, res) => {
+app.post('/api/account/delete', async (req, res) => {
   const token = getSessionToken(req.headers.cookie || '');
   const session = sessions.get(token);
   const user = session ? users.get(session.userId) : null;
@@ -318,7 +443,11 @@ app.post('/api/account/delete', (req, res) => {
   userSessions.forEach(([sessionToken]) => sessions.delete(sessionToken));
 
   try {
-    saveUsers();
+    if (pool) {
+      await deleteUser(user.id);
+    } else {
+      await saveUsers();
+    }
   } catch (error) {
     users.set(user.id, user);
     userSessions.forEach(([sessionToken, storedSession]) => sessions.set(sessionToken, storedSession));
@@ -327,11 +456,13 @@ app.post('/api/account/delete', (req, res) => {
   }
 
   let warning = null;
-  try {
-    saveSessions();
-  } catch (error) {
-    warning = 'The account was deleted, but old session data could not be cleaned up.';
-    console.error(warning, error);
+  if (!pool) {
+    try {
+      await saveSessions();
+    } catch (error) {
+      warning = 'The account was deleted, but old session data could not be cleaned up.';
+      console.error(warning, error);
+    }
   }
 
   for (const connectedSocket of io.sockets.sockets.values()) {
@@ -405,7 +536,7 @@ function calculateRatingChange(player, opponent, score) {
   return Math.round(kFactor * (score - expectedScore) * 10) / 10;
 }
 
-function finishGame(code, room, { winner, reason, winningCells }) {
+async function finishGame(code, room, { winner, reason, winningCells }) {
   clearTimer(room);
   room.playerTimeRemaining = getPlayerTimes(room);
   room.turnStartedAt = null;
@@ -433,7 +564,7 @@ function finishGame(code, room, { winner, reason, winningCells }) {
     userO.ratedGames++;
 
     try {
-      saveUsers();
+      await saveUsers([userX, userO]);
       ratingResults.push(
         { username: userX.username, rating: userX.rating, change: changeX },
         { username: userO.username, rating: userO.rating, change: changeO }
@@ -798,4 +929,15 @@ io.on('connection', socket => {
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => console.log(`Server running on http://localhost:${PORT}`));
+async function startServer() {
+  await initializeStorage();
+  server.listen(PORT, () => console.log(`Server running on http://localhost:${PORT}`));
+}
+
+startServer().catch(async error => {
+  console.error('Could not initialize account storage:', error);
+  if (pool) {
+    await pool.end();
+  }
+  process.exitCode = 1;
+});
