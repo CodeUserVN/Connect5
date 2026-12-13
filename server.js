@@ -9,7 +9,11 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 
-const DATA_DIR = path.join(__dirname, 'data');
+app.set('trust proxy', 1);
+
+const DATA_DIR = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : path.join(__dirname, 'data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
 const SESSION_COOKIE = 'c5_session';
@@ -41,6 +45,7 @@ if (fs.existsSync(SESSIONS_FILE)) {
 }
 
 app.use(express.json({ limit: '10kb' }));
+app.use('/assets', express.static(path.join(__dirname, 'assets')));
 app.use(express.static(path.join(__dirname, 'public')));
 
 const BOARD_SIZE = 20;
