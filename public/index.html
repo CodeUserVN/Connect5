@@ -8,6 +8,88 @@
 </head>
 <body>
 
+  <section id="accountPanel" aria-label="Player account">
+    <div id="accountActions" class="account-actions">
+      <button id="showSigninBtn" type="button">Sign In</button>
+      <button id="showSignupBtn" type="button">Sign Up</button>
+    </div>
+    <div id="accountProfile" style="display:none;">
+      <div>
+        <div class="account-name-line">
+          <strong id="accountDisplayName"></strong>
+          <span class="account-rating">(<strong id="accountRating">1400</strong>)</span>
+        </div>
+        <span id="accountUsername"></span>
+      </div>
+      <div class="signout-control">
+        <button id="signoutBtn" type="button">Sign Out</button>
+        <div id="signoutConfirmStep" style="display:none;">
+          <span>Sign out?</span>
+          <button id="cancelSignoutBtn" type="button">No</button>
+          <button id="confirmSignoutBtn" class="danger-btn" type="button">Yes</button>
+        </div>
+        <p id="signoutMessage" role="status"></p>
+      </div>
+    </div>
+    <div id="authForms" style="display:none;">
+      <button id="closeAuthBtn" class="auth-close" type="button" aria-label="Close sign in form">×</button>
+      <form id="signinForm">
+        <h2>Sign In</h2>
+        <label>Username<input name="username" autocomplete="username" minlength="3" maxlength="20" required /></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
+        <button type="submit">Sign In</button>
+      </form>
+      <form id="signupForm" style="display:none;">
+        <h2>Create an Account</h2>
+        <label>Display name<input name="displayName" autocomplete="nickname" minlength="3" maxlength="20" required /></label>
+        <label>Username<input name="username" autocomplete="username" minlength="3" maxlength="20" pattern="[A-Za-z0-9_]+" required /></label>
+        <label>Password<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required /></label>
+        <label>Confirm password<input name="confirmPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required /></label>
+        <button type="submit">Create an Account</button>
+      </form>
+      <p id="authMessage" role="status"></p>
+      <p class="account-note">New accounts start at 1400 Elo. Online matches are rated when both players are signed in.</p>
+    </div>
+  </section>
+
+  <button id="settingsBtn" type="button" aria-expanded="false">⚙ Settings</button>
+  <section id="settingsMenu" aria-label="Settings" style="display:none;">
+    <div class="settings-heading">
+      <h2>Settings</h2>
+      <button id="settingsCloseBtn" class="auth-close" type="button" aria-label="Close settings">×</button>
+    </div>
+    <button id="themeBtn" onclick="toggleTheme()">🌙 Dark Mode</button>
+    <div id="accountSettingsSection" style="display:none;">
+      <h3>Account Customization</h3>
+      <form id="profileForm">
+        <label>Display name<input id="profileDisplayName" name="displayName" autocomplete="nickname" minlength="3" maxlength="20" required /></label>
+        <label>Username<input id="profileUsername" name="username" autocomplete="username" minlength="3" maxlength="20" pattern="[A-Za-z0-9_]+" required /></label>
+        <p id="usernameCooldownNote" class="account-note"></p>
+        <button type="submit">Save Changes</button>
+      </form>
+      <p id="profileMessage" role="status"></p>
+      <button id="deleteAccountBtn" class="danger-btn" type="button">Delete Account</button>
+      <div id="deleteConfirmStep" style="display:none;">
+        <p>This permanently deletes your account, rating, and username. The username will become available again.</p>
+        <div class="delete-actions">
+          <button id="cancelDeleteBtn" type="button">No</button>
+          <button id="continueDeleteBtn" class="danger-btn" type="button">Yes</button>
+        </div>
+      </div>
+      <form id="deleteCredentialsForm" style="display:none;">
+        <p>To confirm deletion, enter your username and password.</p>
+        <label>Username<input name="username" autocomplete="off" minlength="3" maxlength="20" required /></label>
+        <label>Password<input name="password" type="password" autocomplete="off" maxlength="128" required /></label>
+        <div class="delete-actions">
+          <button class="danger-btn" type="submit">Delete Permanently</button>
+          <button id="cancelCredentialsBtn" type="button">Cancel</button>
+        </div>
+      </form>
+      <p id="deleteMessage" role="status"></p>
+    </div>
+    <p id="settingsAccountHint">Sign in to customize your account.</p>
+  </section>
+
   <div id="pingBar">
     <div class="ping-row">
       <span id="pingLabel1" class="ping-label">Your Ping</span>
@@ -34,17 +116,18 @@
     <button onclick="backToMenu()" id="menuBtn">⬅️ Main Menu</button>
     <div id="roomSetup">
       <input id="roomInput" placeholder="Room Code" />
-      <label id="gameTimeSetting" for="gameTimeInput">
-        Total time (minutes)
-        <input id="gameTimeInput" type="number" min="1" max="60" step="1" value="5" />
-      </label>
-      <label id="moveTimeSetting" for="moveTimeInput">
-        Time added per move (seconds)
-        <input id="moveTimeInput" type="number" min="0" max="20" step="1" value="0" />
-      </label>
+      <div id="timeSettings">
+        <label id="gameTimeSetting" for="gameTimeInput">
+          Total time (minutes)
+          <input id="gameTimeInput" type="number" min="1" max="60" step="1" value="5" />
+        </label>
+        <label id="moveTimeSetting" for="moveTimeInput">
+          Time added per move (seconds)
+          <input id="moveTimeInput" type="number" min="0" max="20" step="1" value="0" />
+        </label>
+      </div>
     </div>
     <button onclick="joinOnline()" id="joinOnlineBtn">Join Online Game</button>
-    <button id="themeBtn" onclick="toggleTheme()">🌙 Dark Mode</button>
   </div>
 
   <div id="waitScreen" class="modal-card">
