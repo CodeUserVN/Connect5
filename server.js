@@ -1,10 +1,47 @@
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
+
+const DATA_DIR = path.join(__dirname, 'data');
+const USERS_FILE = path.join(DATA_DIR, 'users.json');
+const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
+const SESSION_COOKIE = 'c5_session';
+const STARTING_RATING = 1400;
+const SESSION_MAX_AGE_SECONDS = 2592000;
+const SESSION_LIFETIME_MS = SESSION_MAX_AGE_SECONDS * 1000;
+const USERNAME_CHANGE_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
+const users = new Map();
+const sessions = new Map();
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+if (fs.existsSync(USERS_FILE)) {
+  for (const user of JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'))) {
+    users.set(user.id, user);
+  }
+}
+if (fs.existsSync(SESSIONS_FILE)) {
+  for (const [token, session] of JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8'))) {
+    if (
+      /^[a-f0-9]{64}$/.test(token) &&
+      session &&
+      users.has(session.userId) &&
+      Number.isFinite(session.expiresAt) &&
+      session.expiresAt > Date.now()
+    ) {
+      sessions.set(token, session);
+    }
+  }
+}
+
+app.use(express.json({ limit: '10kb' }));
+app.use(express.static(path.join(__dirname, 'public')));
 
 const BOARD_SIZE = 20;
 const TURN_TIME = 30000;
@@ -15,7 +52,294 @@ const DEFAULT_MOVE_TIME_SECONDS = 0;
 const MAX_MOVE_TIME_SECONDS = 20;
 const rooms = {};
 
-app.use(express.static('public'));
+function saveUsers() {
+  const temporaryFile = `${USERS_FILE}.tmp`;
+  fs.writeFileSync(temporaryFile, JSON.stringify(Array.from(users.values()), null, 2));
+  fs.renameSync(temporaryFile, USERS_FILE);
+}
+
+function saveSessions() {
+  const temporaryFile = `${SESSIONS_FILE}.tmp`;
+  fs.writeFileSync(temporaryFile, JSON.stringify(Array.from(sessions.entries()), null, 2));
+  fs.renameSync(temporaryFile, SESSIONS_FILE);
+}
+
+function getSessionToken(cookieHeader = '') {
+  const cookie = cookieHeader.split(';').map(part => part.trim())
+    .find(part => part.startsWith(`${SESSION_COOKIE}=`));
+  return cookie ? cookie.slice(SESSION_COOKIE.length + 1) : '';
+}
+
+function getUserFromCookie(cookieHeader) {
+  const token = getSessionToken(cookieHeader);
+  const session = sessions.get(token);
+  if (!session) return null;
+  if (session.expiresAt <= Date.now() || !users.has(session.userId)) {
+    sessions.delete(token);
+    return null;
+  }
+  return users.get(session.userId);
+}
+
+function publicUser(user) {
+  return {
+    displayName: user.displayName,
+    username: user.username,
+    rating: user.rating,
+    ratedGames: user.ratedGames,
+    usernameChangeAvailableAt: (user.usernameChangedAt || 0) + USERNAME_CHANGE_COOLDOWN_MS
+  };
+}
+
+function setSessionCookie(req, res, token) {
+  const secure = req.secure ? '; Secure' : '';
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_MAX_AGE_SECONDS}${secure}`
+  );
+}
+
+function createSession(user, req, res) {
+  const token = crypto.randomBytes(32).toString('hex');
+  sessions.set(token, {
+    userId: user.id,
+    expiresAt: Date.now() + SESSION_LIFETIME_MS
+  });
+  try {
+    saveSessions();
+  } catch (error) {
+    sessions.delete(token);
+    throw error;
+  }
+  setSessionCookie(req, res, token);
+}
+
+function passwordHash(password, salt) {
+  return crypto.scryptSync(password, salt, 64).toString('hex');
+}
+
+function validSignup({ displayName, username, password, confirmPassword }) {
+  return typeof displayName === 'string'
+    && displayName.trim().length >= 3
+    && displayName.trim().length <= 20
+    && typeof username === 'string'
+    && /^[a-zA-Z0-9_]{3,20}$/.test(username)
+    && typeof password === 'string'
+    && password.length >= 8
+    && password.length <= 128
+    && password === confirmPassword;
+}
+
+app.get('/api/me', (req, res) => {
+  const user = getUserFromCookie(req.headers.cookie || '');
+  res.json({ user: user ? publicUser(user) : null });
+});
+
+app.patch('/api/profile', (req, res) => {
+  const user = getUserFromCookie(req.headers.cookie || '');
+  if (!user) return res.status(401).json({ error: 'Sign in to edit your profile.' });
+
+  const payload = req.body || {};
+  const displayName = typeof payload.displayName === 'string' ? payload.displayName.trim() : '';
+  const username = payload.username === undefined
+    ? user.username
+    : typeof payload.username === 'string'
+      ? payload.username.trim().toLowerCase()
+      : '';
+  if (
+    displayName.length < 3 ||
+    displayName.length > 20 ||
+    !/^[a-zA-Z0-9_]{3,20}$/.test(username)
+  ) {
+    return res.status(400).json({
+      error: 'Display name and username must each be 3-20 characters. Usernames may contain letters, numbers, and underscores.'
+    });
+  }
+
+  if (Array.from(users.values()).some(candidate =>
+    candidate.id !== user.id && candidate.username.toLowerCase() === username
+  )) {
+    return res.status(409).json({ error: 'That username is already taken.' });
+  }
+
+  const usernameChanged = username !== user.username.toLowerCase();
+  const now = Date.now();
+  const usernameChangeAvailableAt = (user.usernameChangedAt || 0) + USERNAME_CHANGE_COOLDOWN_MS;
+  if (usernameChanged && now < usernameChangeAvailableAt) {
+    return res.status(429).json({
+      error: `You can change your username after ${new Date(usernameChangeAvailableAt).toLocaleDateString()}.`,
+      usernameChangeAvailableAt
+    });
+  }
+
+  const previous = {
+    displayName: user.displayName,
+    username: user.username,
+    usernameChangedAt: user.usernameChangedAt
+  };
+  user.displayName = displayName;
+  if (usernameChanged) {
+    user.username = username;
+    user.usernameChangedAt = now;
+  }
+
+  try {
+    saveUsers();
+  } catch (error) {
+    Object.assign(user, previous);
+    console.error('Could not save profile changes:', error);
+    return res.status(500).json({ error: 'Could not save profile changes. Please try again.' });
+  }
+
+  res.json({ user: publicUser(user) });
+});
+
+app.post('/api/signup', (req, res) => {
+  const payload = req.body || {};
+  if (!validSignup(payload)) {
+    return res.status(400).json({
+      error: 'Use a display name (3-20 characters), username (3-20 letters, numbers, or underscores), and matching password of at least 8 characters.'
+    });
+  }
+
+  const username = payload.username.toLowerCase();
+  if (Array.from(users.values()).some(user => user.username.toLowerCase() === username)) {
+    return res.status(409).json({ error: 'That username is already taken.' });
+  }
+
+  const salt = crypto.randomBytes(16).toString('hex');
+  const user = {
+    id: crypto.randomUUID(),
+    displayName: payload.displayName.trim(),
+    username,
+    usernameChangedAt: Date.now(),
+    passwordSalt: salt,
+    passwordHash: passwordHash(payload.password, salt),
+    rating: STARTING_RATING,
+    ratedGames: 0
+  };
+
+  users.set(user.id, user);
+  try {
+    saveUsers();
+  } catch (error) {
+    users.delete(user.id);
+    console.error('Could not save new account:', error);
+    return res.status(500).json({ error: 'Could not create the account. Please try again.' });
+  }
+
+  try {
+    createSession(user, req, res);
+  } catch (error) {
+    console.error('Could not save account session:', error);
+    return res.status(500).json({ error: 'Your account was created, but sign-in could not be saved. Please sign in.' });
+  }
+  res.status(201).json({ user: publicUser(user) });
+});
+
+app.post('/api/signin', (req, res) => {
+  const username = typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase() : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (password.length > 128) {
+    return res.status(401).json({ error: 'Incorrect username or password.' });
+  }
+  const user = Array.from(users.values()).find(candidate => candidate.username.toLowerCase() === username);
+  const submittedHash = passwordHash(password, user?.passwordSalt || 'invalid-account-salt');
+  const expectedHash = user?.passwordHash || '0'.repeat(submittedHash.length);
+  const matches = crypto.timingSafeEqual(Buffer.from(submittedHash, 'hex'), Buffer.from(expectedHash, 'hex'));
+
+  if (!user || !matches) {
+    return res.status(401).json({ error: 'Incorrect username or password.' });
+  }
+
+  try {
+    createSession(user, req, res);
+  } catch (error) {
+    console.error('Could not save account session:', error);
+    return res.status(500).json({ error: 'Could not save your sign-in. Please try again.' });
+  }
+  res.json({ user: publicUser(user) });
+});
+
+app.post('/api/signout', (req, res) => {
+  const token = getSessionToken(req.headers.cookie || '');
+  const session = sessions.get(token);
+  if (session) {
+    sessions.delete(token);
+    try {
+      saveSessions();
+    } catch (error) {
+      sessions.set(token, session);
+      console.error('Could not revoke account session:', error);
+      return res.status(500).json({ error: 'Could not sign out. Please try again.' });
+    }
+  }
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
+  res.json({ user: null });
+});
+
+app.post('/api/account/delete', (req, res) => {
+  const token = getSessionToken(req.headers.cookie || '');
+  const session = sessions.get(token);
+  const user = session ? users.get(session.userId) : null;
+  if (!user) return res.status(401).json({ error: 'Sign in again before deleting your account.' });
+
+  const username = typeof req.body?.username === 'string'
+    ? req.body.username.trim().toLowerCase()
+    : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (password.length > 128) {
+    return res.status(401).json({ error: 'Username or password is incorrect.' });
+  }
+  const submittedHash = passwordHash(password, user.passwordSalt);
+  const passwordMatches = crypto.timingSafeEqual(
+    Buffer.from(submittedHash, 'hex'),
+    Buffer.from(user.passwordHash, 'hex')
+  );
+  if (username !== user.username.toLowerCase() || !passwordMatches) {
+    return res.status(401).json({ error: 'Username or password is incorrect.' });
+  }
+
+  const isPlaying = Object.values(rooms).some(room =>
+    room.players.some(player => player.userId === user.id)
+  );
+  if (isPlaying) {
+    return res.status(409).json({ error: 'Leave your online room before deleting your account.' });
+  }
+
+  const userSessions = Array.from(sessions.entries())
+    .filter(([, storedSession]) => storedSession.userId === user.id);
+  users.delete(user.id);
+  userSessions.forEach(([sessionToken]) => sessions.delete(sessionToken));
+
+  try {
+    saveUsers();
+  } catch (error) {
+    users.set(user.id, user);
+    userSessions.forEach(([sessionToken, storedSession]) => sessions.set(sessionToken, storedSession));
+    console.error('Could not delete account data:', error);
+    return res.status(500).json({ error: 'Could not delete the account. Please try again.' });
+  }
+
+  let warning = null;
+  try {
+    saveSessions();
+  } catch (error) {
+    warning = 'The account was deleted, but old session data could not be cleaned up.';
+    console.error(warning, error);
+  }
+
+  for (const connectedSocket of io.sockets.sockets.values()) {
+    if (connectedSocket.data.userId === user.id) {
+      connectedSocket.data.userId = null;
+      connectedSocket.emit('accountDeleted');
+    }
+  }
+
+  const secure = req.secure ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure}`);
+  res.json({ user: null, warning });
+});
 
 function generateCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -60,16 +384,64 @@ function updateTurnGraceTime(room) {
   room.turnGraceDeadline = room.turnDeadline + room.turnGraceMs;
 }
 
-function finishTimedOutGame(code, room, now = Date.now()) {
-  const playerTimesMs = getPlayerTimes(room, now);
-  room.playerTimeRemaining = playerTimesMs;
-  clearTimer(room);
+function getPublicPlayers(room) {
+  return room.players.map(({ id, symbol, ping, account }) => ({
+    id,
+    symbol,
+    ping,
+    displayName: account?.displayName || 'Guest',
+    account
+  }));
+}
 
-  const loser = room.turn;
-  const winner = loser === 'X' ? 'O' : 'X';
-  const reason = playerTimesMs[loser] === 0
-    ? `Player ${loser} ran out of time. Player ${winner} wins!`
-    : `Player ${loser} took too long to move. Player ${winner} wins!`;
+function calculateRatingChange(player, opponent, score) {
+  const expectedScore = 1 / (1 + 10 ** ((opponent.rating - player.rating) / 400));
+  const kFactor = player.rating < 2400 ? 20 : 10;
+  return Math.round(kFactor * (score - expectedScore) * 10) / 10;
+}
+
+function finishGame(code, room, { winner, reason, winningCells }) {
+  clearTimer(room);
+  room.playerTimeRemaining = getPlayerTimes(room);
+  room.turnStartedAt = null;
+  const ratingResults = [];
+  let ratingError = false;
+  const [playerX, playerO] = ['X', 'O'].map(symbol =>
+    room.players.find(player => player.symbol === symbol)
+  );
+  const userX = playerX?.userId ? users.get(playerX.userId) : null;
+  const userO = playerO?.userId ? users.get(playerO.userId) : null;
+
+  if (userX && userO && userX.id !== userO.id) {
+    const oldValues = [userX, userO].map(user => ({
+      user,
+      rating: user.rating,
+      ratedGames: user.ratedGames
+    }));
+    const scoreX = winner === 'Draw' ? 0.5 : winner === 'X' ? 1 : 0;
+    const scoreO = 1 - scoreX;
+    const changeX = calculateRatingChange(userX, userO, scoreX);
+    const changeO = calculateRatingChange(userO, userX, scoreO);
+    userX.rating = Math.round((userX.rating + changeX) * 10) / 10;
+    userO.rating = Math.round((userO.rating + changeO) * 10) / 10;
+    userX.ratedGames++;
+    userO.ratedGames++;
+
+    try {
+      saveUsers();
+      ratingResults.push(
+        { username: userX.username, rating: userX.rating, change: changeX },
+        { username: userO.username, rating: userO.rating, change: changeO }
+      );
+    } catch (error) {
+      oldValues.forEach(({ user, rating, ratedGames }) => {
+        user.rating = rating;
+        user.ratedGames = ratedGames;
+      });
+      ratingError = true;
+      console.error('Could not save match ratings:', error);
+    }
+  }
 
   io.to(code).emit('gameOver', {
     winner,
@@ -77,9 +449,25 @@ function finishTimedOutGame(code, room, now = Date.now()) {
     board: room.board,
     lastMove: room.lastMove,
     moves: room.moves,
-    playerTimesMs
+    playerTimesMs: getPlayerTimes(room),
+    winningCells,
+    ratingResults,
+    ratingError
   });
   delete rooms[code];
+}
+
+function finishTimedOutGame(code, room, now = Date.now()) {
+  const playerTimesMs = getPlayerTimes(room, now);
+  room.playerTimeRemaining = playerTimesMs;
+  room.turnStartedAt = null;
+
+  const loser = room.turn;
+  const winner = loser === 'X' ? 'O' : 'X';
+  const reason = playerTimesMs[loser] === 0
+    ? `Player ${loser} ran out of time. Player ${winner} wins!`
+    : `Player ${loser} took too long to move. Player ${winner} wins!`;
+  finishGame(code, room, { winner, reason });
 }
 
 function startTimer(code) {
@@ -142,6 +530,26 @@ function findWinningCells(board, r, c, sym) {
 }
 
 io.on('connection', socket => {
+  socket.data.userId = getUserFromCookie(socket.request.headers.cookie || '')?.id || null;
+
+  socket.on('profileUpdated', () => {
+    const user = socket.data.userId ? users.get(socket.data.userId) : null;
+    if (!user) return;
+
+    for (const [code, room] of Object.entries(rooms)) {
+      const player = room.players.find(candidate =>
+        candidate.id === socket.id && candidate.userId === user.id
+      );
+      if (!player) continue;
+
+      player.account = publicUser(user);
+      io.to(code).emit('playerNameUpdate', {
+        symbol: player.symbol,
+        displayName: user.displayName
+      });
+    }
+  });
+
   socket.on('joinRoom', payload => {
     let code = (typeof payload === 'string' ? payload : payload?.roomCode || '').trim();
     const asSpectator = Boolean(payload?.asSpectator);
@@ -170,6 +578,15 @@ io.on('connection', socket => {
       if (!isPlayer && !isSpec && !asSpectator) {
         return socket.emit('roomFullPrompt', code);
       }
+    }
+
+    const user = socket.data.userId ? users.get(socket.data.userId) : null;
+    if (
+      user &&
+      !asSpectator &&
+      existingRoom?.players.some(player => player.userId === user.id && player.id !== socket.id)
+    ) {
+      return socket.emit('joinError', 'You cannot play against another session of your own account.');
     }
 
     socket.join(code);
@@ -201,7 +618,13 @@ io.on('connection', socket => {
       socket.emit('playerAssigned', { symbol: existingPlayer.symbol, roomCode: code });
     } else if (r.players.length < 2) {
       const symbol = r.players.length === 0 ? 'X' : 'O';
-      r.players.push({ id: socket.id, symbol, ping: null });
+      r.players.push({
+        id: socket.id,
+        symbol,
+        ping: null,
+        userId: user?.id || null,
+        account: user ? publicUser(user) : null
+      });
       socket.emit('playerAssigned', { symbol, roomCode: code });
 
       if (r.players.length === 2) {
@@ -218,14 +641,14 @@ io.on('connection', socket => {
 
     io.to(code).emit('gameState', {
       board: r.board,
-      players: r.players,
+      players: getPublicPlayers(r),
       spectatorCount: r.spectators.length,
       turn: r.turn,
       remainingMs: r.turnDeadline ? Math.max(0, r.turnDeadline - Date.now()) : TURN_TIME,
       playerTimesMs: getPlayerTimes(r),
       moves: r.moves
     });
-    io.to(code).emit('pingUpdate', r.players);
+    io.to(code).emit('pingUpdate', getPublicPlayers(r));
     io.to(code).emit('spectatorUpdate', r.spectators.length);
   });
 
@@ -271,22 +694,17 @@ io.on('connection', socket => {
     if (winningCells.length) {
       clearTimer(r);
       r.turnStartedAt = null;
-      io.to(roomCode).emit('gameOver', {
+      finishGame(roomCode, r, {
         winner: player.symbol,
         reason: `Player ${player.symbol} wins!`,
-        board: r.board,
-        lastMove: r.lastMove,
-        moves: r.moves,
-        playerTimesMs: getPlayerTimes(r),
         winningCells
       });
-      delete rooms[roomCode];
     } else {
       r.turn = r.turn === 'X' ? 'O' : 'X';
       startTimer(roomCode);
       io.to(roomCode).emit('gameState', {
         board: r.board,
-        players: r.players,
+        players: getPublicPlayers(r),
         spectatorCount: r.spectators.length,
         turn: r.turn,
         remainingMs: Math.max(0, r.turnDeadline - Date.now()),
@@ -304,17 +722,11 @@ io.on('connection', socket => {
     const player = r.players.find(p => p.id === socket.id);
     if (!player) return;
 
-    clearTimer(r);
     const winner = player.symbol === 'X' ? 'O' : 'X';
-    io.to(code).emit('gameOver', {
+    finishGame(code, r, {
       winner,
-      reason: `Player ${player.symbol} resigned. Player ${winner} wins!`,
-      board: r.board,
-      lastMove: r.lastMove,
-      moves: r.moves,
-      playerTimesMs: getPlayerTimes(r)
+      reason: `Player ${player.symbol} resigned. Player ${winner} wins!`
     });
-    delete rooms[code];
   });
 
   socket.on('offerDraw', code => {
@@ -327,18 +739,12 @@ io.on('connection', socket => {
     if (!r || r.players.length < 2) return;
 
     if (accepted) {
-      clearTimer(r);
-      io.to(roomCode).emit('gameOver', {
+      finishGame(roomCode, r, {
         winner: 'Draw',
-        reason: 'Match ended in a Draw by agreement!',
-        board: r.board,
-        lastMove: r.lastMove,
-        moves: r.moves,
-        playerTimesMs: getPlayerTimes(r)
+        reason: 'Match ended in a Draw by agreement!'
       });
-      delete rooms[roomCode];
     } else {
-      socket.to(code).emit('drawDeclined');
+      socket.to(roomCode).emit('drawDeclined');
     }
   });
 
@@ -354,7 +760,7 @@ io.on('connection', socket => {
       if (r.turnDeadline && player.symbol === r.turn) {
         updateTurnGraceTime(r);
       }
-      io.to(roomCode).emit('pingUpdate', r.players);
+      io.to(roomCode).emit('pingUpdate', getPublicPlayers(r));
     }
   });
 
@@ -362,23 +768,17 @@ io.on('connection', socket => {
     for (const [code, r] of Object.entries(rooms)) {
       const pIdx = r.players.findIndex(p => p.id === socket.id);
       if (pIdx !== -1) {
-        clearTimer(r);
         if (r.players.length === 2) {
           const loser = r.players[pIdx].symbol;
           const winner = loser === 'X' ? 'O' : 'X';
-          const gameOver = {
+          finishGame(code, r, {
             winner,
-            reason: `Player ${loser} disconnected. Player ${winner} wins!`,
-            board: r.board,
-            lastMove: r.lastMove,
-            moves: r.moves,
-            playerTimesMs: getPlayerTimes(r)
-          };
-          const remainingPlayer = r.players.find(player => player.id !== socket.id);
-          io.to(remainingPlayer.id).emit('gameOver', gameOver);
-          r.spectators.forEach(spectatorId => io.to(spectatorId).emit('gameOver', gameOver));
+            reason: `Player ${loser} disconnected. Player ${winner} wins!`
+          });
+        } else {
+          clearTimer(r);
+          delete rooms[code];
         }
-        delete rooms[code];
         break;
       }
 
