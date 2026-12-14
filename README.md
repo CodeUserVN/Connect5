@@ -1,17 +1,17 @@
 # Connect 5
 
-## Keep accounts on Render
+## Persist account data on Render Free
 
-Accounts, ratings, and sign-in sessions are stored as JSON files. Render's service
-filesystem is temporary unless you attach a persistent disk, so without one these
-files can be lost when the service restarts or deploys.
+Render Free services have an ephemeral filesystem, so JSON files stored on the
+service are lost when it restarts, spins down, or redeploys. The app can use
+PostgreSQL for persistent accounts, ratings, and sign-in sessions.
 
-1. In the Render service settings, attach a persistent disk with mount path
-   `/var/data`.
-2. Add the environment variable `DATA_DIR` with value `/var/data`.
-3. Redeploy the service.
+1. Create a PostgreSQL database with Neon.
+2. In the Render web service's **Environment** settings, add `DATABASE_URL` with
+   the pooled connection string from Neon.
+3. Deploy the app. It creates its database tables on startup.
 
-The server stores `users.json` and `sessions.json` in `DATA_DIR`. If you already
-have account data on the running service, copy those files to the disk before
-restarting or redeploying; data already erased by an earlier restart cannot be
-recovered from the app.
+Keep the connection string private; do not commit it to GitHub. If `DATABASE_URL`
+is not set, local development uses JSON files in `data/` instead.
+
+Existing accounts in JSON files are not automatically copied into PostgreSQL.
