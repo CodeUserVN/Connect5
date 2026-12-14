@@ -45,7 +45,7 @@ function resetSignoutConfirmation() {
   $('confirmSignoutBtn').disabled = false;
   $('confirmSignoutBtn').innerText = 'Yes';
   $('cancelSignoutBtn').disabled = false;
-  $('signoutPrompt').innerText = 'Sign out?';
+  $('signoutPrompt').innerText = 'Sure?';
   $('signoutMessage').innerText = '';
 }
 
@@ -257,6 +257,37 @@ $('confirmSignoutBtn').addEventListener('click', () => {
     return;
   }
   completeSignout();
+});
+
+document.addEventListener('click', event => {
+  if (!(event.target instanceof Element)) return;
+
+  if (
+    $('settingsMenu').style.display !== 'none'
+    && !event.target.closest('#settingsMenu')
+    && !event.target.closest('#settingsBtn')
+  ) {
+    $('settingsMenu').style.display = 'none';
+    $('settingsBtn').setAttribute('aria-expanded', 'false');
+    resetDeleteConfirmation();
+  }
+
+  if (
+    $('authForms').style.display !== 'none'
+    && !event.target.closest('#authForms')
+    && !event.target.closest('#showSigninBtn')
+    && !event.target.closest('#showSignupBtn')
+  ) {
+    $('authForms').style.display = 'none';
+  }
+
+  if (
+    $('signoutConfirmStep').style.display !== 'none'
+    && !event.target.closest('#signoutConfirmStep')
+    && !event.target.closest('#signoutBtn')
+  ) {
+    resetSignoutConfirmation();
+  }
 });
 loadAccount();
 
