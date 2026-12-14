@@ -101,9 +101,27 @@ body {
   box-shadow: var(--shadow);
 }
 
-.settings-heading { margin: 0 24px 12px 0; }
+.settings-heading {
+  margin: 0 24px 12px;
+  text-align: center;
+}
 .settings-heading h2 { margin: 0; font-size: 18px; }
-#themeBtn { width: 100%; margin-bottom: 14px; }
+.settings-divider {
+  margin: 12px 10px;
+  border: 0;
+  border-top: 1px solid var(--card-border);
+}
+.settings-theme {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.settings-section-label {
+  font-size: 14px;
+  font-weight: bold;
+}
+#themeBtn { min-width: 150px; }
 #accountSettingsSection h3 { margin: 0 0 10px; font-size: 16px; }
 #deleteAccountBtn { width: 100%; margin-top: 12px; }
 .delete-actions { display: flex; gap: 8px; margin-top: 10px; }
