@@ -114,6 +114,17 @@
       <span id="spectatorCount" class="ping-val">0</span>
     </div>
   </div>
+  <button id="adminToggleBtn" type="button" aria-expanded="false" aria-controls="adminPanel" style="display:none;">Admin</button>
+  <section id="adminPanel" aria-label="Admin panel" style="display:none;">
+    <div class="admin-panel-heading">
+      <h2>Admin</h2>
+      <button id="adminCloseBtn" type="button" aria-label="Close admin panel">×</button>
+    </div>
+    <label class="admin-search-label" for="adminSearch">Search accounts</label>
+    <input id="adminSearch" type="search" maxlength="20" placeholder="Username" autocomplete="off" />
+    <p id="adminMessage" role="status">Search by username to edit Elo.</p>
+    <div id="adminResults" role="list"></div>
+  </section>
 
   <p id="status">Select a game mode</p>
 
@@ -155,24 +166,23 @@
   </div>
 
   <div id="gameArea">
-    <div id="timerPanel">
-      <div id="oppTimerBox" class="timer-box">
-        <svg class="turn-border" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          <rect class="turn-border-progress" x="1.5" y="1.5" width="97" height="97" rx="8" />
-        </svg>
-        <span id="timerLabelTop" class="timer-label">Opponent</span>
-        <span id="oppTime" class="timer-clock">5:00</span>
-      </div>
-      <div id="myTimerBox" class="timer-box">
-        <svg class="turn-border" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          <rect class="turn-border-progress" x="1.5" y="1.5" width="97" height="97" rx="8" />
-        </svg>
-        <span id="timerLabelBottom" class="timer-label">You</span>
-        <span id="myTime" class="timer-clock">5:00</span>
-      </div>
-    </div>
-
     <div id="boardColumn">
+      <div id="timerPanel">
+        <div id="oppTimerBox" class="timer-box">
+          <svg class="turn-border" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <rect class="turn-border-progress" x="1.5" y="1.5" width="97" height="97" rx="8" />
+          </svg>
+          <span id="timerLabelTop" class="timer-label">Opponent</span>
+          <span id="oppTime" class="timer-clock">5:00</span>
+        </div>
+        <div id="myTimerBox" class="timer-box">
+          <svg class="turn-border" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <rect class="turn-border-progress" x="1.5" y="1.5" width="97" height="97" rx="8" />
+          </svg>
+          <span id="timerLabelBottom" class="timer-label">You</span>
+          <span id="myTime" class="timer-clock">5:00</span>
+        </div>
+      </div>
       <div id="board"></div>
       <div id="matchActions">
         <div id="resignArea">
@@ -197,13 +207,21 @@
       </div>
     </div>
 
-    <div id="drawPrompt">
-      <p>Opponent offers a draw</p>
-      <div class="draw-btns">
-        <button class="accept-btn" onclick="respondDraw(true)">Accept</button>
-        <button class="danger-btn" onclick="respondDraw(false)">Decline</button>
+    <aside id="gameChat" aria-label="Game chat">
+      <div id="drawPrompt">
+        <p>Opponent offers a draw</p>
+        <div class="draw-btns">
+          <button class="accept-btn" onclick="respondDraw(true)">Accept</button>
+          <button class="danger-btn" onclick="respondDraw(false)">Decline</button>
+        </div>
       </div>
-    </div>
+      <h2>Chat</h2>
+      <div id="chatMessages" role="log" aria-live="polite" aria-relevant="additions"></div>
+      <form id="chatForm">
+        <input id="chatInput" type="text" maxlength="300" placeholder="Type a message..." aria-label="Chat message" autocomplete="off" required />
+        <button type="submit">Send</button>
+      </form>
+    </aside>
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
