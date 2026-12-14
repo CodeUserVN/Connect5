@@ -123,7 +123,7 @@ function beginAdminRatingEdit(account, container) {
   input.type = 'number';
   input.min = '0';
   input.max = '10000';
-  input.step = '1';
+  input.step = '0.1';
   input.value = account.rating;
   input.setAttribute('aria-label', `New Elo for @${account.username}`);
 
@@ -144,8 +144,13 @@ function beginAdminRatingEdit(account, container) {
 
 async function saveAdminRating(account, input, saveButton, cancelButton) {
   const rating = input.value.trim() === '' ? NaN : Number(input.value);
-  if (!Number.isSafeInteger(rating) || rating < 0 || rating > 10000) {
-    $('adminMessage').innerText = 'Elo must be a whole number from 0 to 10000.';
+  if (
+    !Number.isFinite(rating)
+    || Math.round(rating * 10) / 10 !== rating
+    || rating < 0
+    || rating > 10000
+  ) {
+    $('adminMessage').innerText = 'Elo must be from 0 to 10000, with at most one decimal place.';
     input.focus();
     return;
   }
@@ -306,7 +311,9 @@ $('settingsCloseBtn').addEventListener('click', () => {
   $('settingsMenu').style.display = 'none';
   $('settingsBtn').setAttribute('aria-expanded', 'false');
 });
-$('adminToggleBtn').addEventListener('click', () => {
+$('adminToggleBtn').addEventListener('click', event => {
+  outsideClickStartTarget = null;
+  event.stopPropagation();
   const opening = $('adminPanel').style.display === 'none';
   if (!opening) {
     closeAdminPanel();
@@ -315,6 +322,10 @@ $('adminToggleBtn').addEventListener('click', () => {
   $('adminPanel').style.display = 'block';
   $('adminToggleBtn').setAttribute('aria-expanded', 'true');
   $('adminSearch').focus();
+});
+$('adminPanel').addEventListener('click', event => {
+  outsideClickStartTarget = null;
+  event.stopPropagation();
 });
 $('adminCloseBtn').addEventListener('click', closeAdminPanel);
 $('adminSearch').addEventListener('input', searchAdminAccounts);
