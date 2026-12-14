@@ -29,6 +29,9 @@ let replayMoves = [];
 let replayIndex = 0;
 let replayInterval = null;
 let signoutCountdownTimeout = null;
+let adminSearchTimeout = null;
+let adminSearchRequestId = 0;
+let adminAccounts = [];
 
 function resetDeleteConfirmation() {
   $('deleteConfirmStep').style.display = 'none';
@@ -47,6 +50,162 @@ function resetSignoutConfirmation() {
   $('cancelSignoutBtn').disabled = false;
   $('signoutPrompt').innerText = 'Sure?';
   $('signoutMessage').innerText = '';
+}
+
+function clearChat() {
+  $('chatMessages').replaceChildren();
+  $('chatInput').value = '';
+}
+
+function appendChatMessage({ senderName, senderSymbol, message }) {
+  const entry = document.createElement('div');
+  entry.className = 'chat-message';
+  if (senderSymbol && senderSymbol === mySymbol) entry.classList.add('own-message');
+
+  const author = document.createElement('span');
+  author.className = 'chat-author';
+  author.textContent = senderSymbol
+    ? `${senderName} (${senderSymbol}):`
+    : `${senderName}:`;
+
+  const text = document.createElement('span');
+  text.textContent = message;
+  entry.append(author, text);
+  $('chatMessages').appendChild(entry);
+  while ($('chatMessages').childElementCount > 100) {
+    $('chatMessages').firstElementChild.remove();
+  }
+  $('chatMessages').scrollTop = $('chatMessages').scrollHeight;
+}
+
+function closeAdminPanel() {
+  clearTimeout(adminSearchTimeout);
+  adminSearchTimeout = null;
+  adminSearchRequestId++;
+  $('adminPanel').style.display = 'none';
+  $('adminToggleBtn').setAttribute('aria-expanded', 'false');
+}
+
+function renderAdminAccounts(accounts) {
+  $('adminResults').replaceChildren();
+
+  accounts.forEach(account => {
+    const row = document.createElement('div');
+    row.className = 'admin-account';
+    row.setAttribute('role', 'listitem');
+
+    const identity = document.createElement('div');
+    identity.className = 'admin-account-identity';
+    const displayName = document.createElement('strong');
+    displayName.textContent = account.displayName;
+    const username = document.createElement('span');
+    username.textContent = `@${account.username}`;
+    identity.append(displayName, username);
+
+    const rating = document.createElement('div');
+    rating.className = 'admin-account-rating';
+    const points = document.createElement('span');
+    points.textContent = `${account.rating} Elo`;
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.textContent = '✏️';
+    edit.setAttribute('aria-label', `Edit Elo for @${account.username}`);
+    edit.addEventListener('click', () => beginAdminRatingEdit(account, rating));
+    rating.append(points, edit);
+
+    row.append(identity, rating);
+    $('adminResults').appendChild(row);
+  });
+}
+
+function beginAdminRatingEdit(account, container) {
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.min = '0';
+  input.max = '10000';
+  input.step = '1';
+  input.value = account.rating;
+  input.setAttribute('aria-label', `New Elo for @${account.username}`);
+
+  const save = document.createElement('button');
+  save.type = 'button';
+  save.textContent = 'Save';
+  save.addEventListener('click', () => saveAdminRating(account, input, save, cancel));
+
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = 'Cancel';
+  cancel.addEventListener('click', () => renderAdminAccounts(adminAccounts));
+
+  container.replaceChildren(input, save, cancel);
+  input.focus();
+  input.select();
+}
+
+async function saveAdminRating(account, input, saveButton, cancelButton) {
+  const rating = input.value.trim() === '' ? NaN : Number(input.value);
+  if (!Number.isSafeInteger(rating) || rating < 0 || rating > 10000) {
+    $('adminMessage').innerText = 'Elo must be a whole number from 0 to 10000.';
+    input.focus();
+    return;
+  }
+
+  saveButton.disabled = true;
+  cancelButton.disabled = true;
+  try {
+    const response = await fetch(`/api/admin/users/${encodeURIComponent(account.id)}/rating`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rating })
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Could not update Elo.');
+
+    account.rating = result.user.rating;
+    if (currentUser?.username.toLowerCase() === account.username.toLowerCase()) {
+      currentUser = { ...currentUser, rating: result.user.rating };
+      $('accountRating').innerText = result.user.rating;
+    }
+    renderAdminAccounts(adminAccounts);
+    $('adminMessage').innerText = `Elo updated for @${account.username}.`;
+  } catch (error) {
+    $('adminMessage').innerText = error.message;
+    saveButton.disabled = false;
+    cancelButton.disabled = false;
+  }
+}
+
+function searchAdminAccounts() {
+  clearTimeout(adminSearchTimeout);
+  const requestId = ++adminSearchRequestId;
+  const query = $('adminSearch').value.trim().replace(/^@/, '');
+  if (!query) {
+    adminAccounts = [];
+    renderAdminAccounts(adminAccounts);
+    $('adminMessage').innerText = 'Search by username to edit Elo.';
+    return;
+  }
+
+  $('adminMessage').innerText = 'Searching...';
+  adminSearchTimeout = setTimeout(async () => {
+    try {
+      const response = await fetch(`/api/admin/users?search=${encodeURIComponent(query)}`);
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not search accounts.');
+      if (requestId !== adminSearchRequestId) return;
+
+      adminAccounts = result.users;
+      renderAdminAccounts(adminAccounts);
+      $('adminMessage').innerText = adminAccounts.length
+        ? `${adminAccounts.length} account${adminAccounts.length === 1 ? '' : 's'} found.`
+        : 'No accounts found.';
+    } catch (error) {
+      if (requestId !== adminSearchRequestId) return;
+      adminAccounts = [];
+      renderAdminAccounts(adminAccounts);
+      $('adminMessage').innerText = error.message;
+    }
+  }, 200);
 }
 
 async function completeSignout() {
@@ -92,6 +251,8 @@ function updateAccount(user) {
   $('accountProfile').style.display = user ? 'flex' : 'none';
   $('accountSettingsSection').style.display = user ? 'block' : 'none';
   $('settingsAccountHint').style.display = user ? 'none' : 'block';
+  $('adminToggleBtn').style.display = user?.isAdmin ? 'block' : 'none';
+  if (!user?.isAdmin) closeAdminPanel();
   $('authForms').style.display = 'none';
   $('accountDisplayName').innerText = user?.displayName || '';
   $('accountUsername').innerText = user ? `@${user.username}` : '';
@@ -145,6 +306,18 @@ $('settingsCloseBtn').addEventListener('click', () => {
   $('settingsMenu').style.display = 'none';
   $('settingsBtn').setAttribute('aria-expanded', 'false');
 });
+$('adminToggleBtn').addEventListener('click', () => {
+  const opening = $('adminPanel').style.display === 'none';
+  if (!opening) {
+    closeAdminPanel();
+    return;
+  }
+  $('adminPanel').style.display = 'block';
+  $('adminToggleBtn').setAttribute('aria-expanded', 'true');
+  $('adminSearch').focus();
+});
+$('adminCloseBtn').addEventListener('click', closeAdminPanel);
+$('adminSearch').addEventListener('input', searchAdminAccounts);
 $('deleteAccountBtn').addEventListener('click', () => {
   resetDeleteConfirmation();
   $('deleteConfirmStep').style.display = 'block';
@@ -160,7 +333,7 @@ $('cancelCredentialsBtn').addEventListener('click', resetDeleteConfirmation);
 $('settingsMenu').addEventListener('click', event => {
   if (!(event.target instanceof Element)) return;
   const control = event.target.closest('input, button');
-  if (!control || control.closest('#profileForm') && control.type === 'submit') return;
+  if (!control) return;
   $('profileMessage').innerText = '';
   $('profileMessage').classList.remove('success');
 });
@@ -307,6 +480,13 @@ document.addEventListener('click', event => {
   ) {
     resetSignoutConfirmation();
   }
+
+  if (
+    $('adminPanel').style.display !== 'none'
+    && isOutside('#adminPanel', '#adminToggleBtn')
+  ) {
+    closeAdminPanel();
+  }
 });
 loadAccount();
 
@@ -329,6 +509,7 @@ function setMode(mode) {
   $('controls').style.display = mode === 'local' ? 'flex' : 'grid';
 
   if (mode === 'local') {
+    $('gameChat').style.display = 'none';
     $('pingBar').style.display = 'none';
     $('roomSetup').style.display = 'none';
     $('roomInput').style.display = 'none';
@@ -340,6 +521,7 @@ function setMode(mode) {
     $('localRestartBtn').style.display = 'inline-block';
     startLocalGame();
   } else {
+    $('gameChat').style.display = 'none';
     $('pingBar').style.display = 'flex';
     $('roomSetup').style.display = 'contents';
     $('roomInput').style.display = 'inline-block';
@@ -363,6 +545,14 @@ function updateGameTimeSetting() {
 
 $('roomInput').addEventListener('input', updateGameTimeSetting);
 
+$('chatForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const message = $('chatInput').value.trim();
+  if (!message || currentMode !== 'online' || !currentRoom) return;
+  socket.emit('sendChatMessage', { roomCode: currentRoom, message });
+  $('chatInput').value = '';
+});
+
 function backToMenu() {
   resetReplayUI();
   if (currentMode === 'online' && currentRoom) {
@@ -383,6 +573,8 @@ function backToMenu() {
   $('controls').style.display = 'none';
   $('pingBar').style.display = 'none';
   $('gameArea').style.display = 'none';
+  $('gameChat').style.display = 'none';
+  clearChat();
   $('waitScreen').style.display = 'none';
   $('spectatePrompt').style.display = 'none';
   $('status').innerText = 'Select a game mode';
@@ -858,6 +1050,8 @@ function joinOnline() {
   resetResignUI();
   $('spectatePrompt').style.display = 'none';
   $('drawPrompt').style.display = 'none';
+  $('gameChat').style.display = 'none';
+  clearChat();
   $('drawBtn').disabled = false;
   $('drawBtn').style.display = 'inline-block';
   $('drawBtn').innerText = 'Offer Draw';
@@ -895,6 +1089,7 @@ function confirmSpectate(accepted) {
   $('spectatePrompt').style.display = 'none';
 
   if (accepted && pendingSpectateRoom) {
+    clearChat();
     currentRoom = pendingSpectateRoom;
     onlineLastMove = null;
     onlineWinningCells = [];
@@ -1017,6 +1212,16 @@ socket.on('spectatorUpdate', count => {
   $('spectatorCount').innerText = count;
 });
 
+socket.on('chatMessage', payload => {
+  if (currentMode !== 'online' || !currentRoom) return;
+  if (
+    typeof payload?.senderName !== 'string'
+    || typeof payload.message !== 'string'
+    || (payload.senderSymbol !== null && payload.senderSymbol !== 'X' && payload.senderSymbol !== 'O')
+  ) return;
+  appendChatMessage(payload);
+});
+
 socket.on('pingUpdate', players => {
   if (currentMode !== 'online') return;
 
@@ -1071,6 +1276,7 @@ socket.on('gameState', room => {
     $('accountPanel').style.display = 'block';
     $('waitScreen').style.display = 'block';
     $('gameArea').style.display = 'none';
+    $('gameChat').style.display = 'none';
     $('status').innerText = 'Waiting for opponent...';
     syncGameTimes(room.playerTimesMs);
     return;
@@ -1079,6 +1285,7 @@ socket.on('gameState', room => {
   $('accountPanel').style.display = 'none';
   $('waitScreen').style.display = 'none';
   $('gameArea').style.display = 'flex';
+  $('gameChat').style.display = 'flex';
 
   syncTurn(room.remainingMs, room.turn);
   syncGameTimes(room.playerTimesMs);
@@ -1107,6 +1314,7 @@ socket.on('gameOver', ({
   $('accountPanel').style.display = 'none';
   $('waitScreen').style.display = 'none';
   $('gameArea').style.display = 'flex';
+  $('gameChat').style.display = 'flex';
   resetReplayUI();
   onlineGameEnded = true;
   localDeadline = activeTurnSymbol = turnDurationMs = null;
