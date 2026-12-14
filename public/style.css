@@ -229,7 +229,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .danger-btn { color: var(--x); border-color: var(--x); }
 .accept-btn { color: #16a34a; border-color: #16a34a; }
-#status { margin: 6px 0 20px; font-weight: bold; font-size: 18px; }
+#status { margin: 0 0 12px; font-weight: bold; font-size: 18px; }
 
 .modal-card, #drawPrompt {
   display: none;
