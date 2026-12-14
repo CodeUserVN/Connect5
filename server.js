@@ -310,8 +310,16 @@ app.patch('/api/admin/users/:userId/rating', async (req, res) => {
   if (!isAdminUser(user)) return res.status(403).json({ error: 'Admin access required.' });
 
   const rating = req.body?.rating;
-  if (!Number.isSafeInteger(rating) || rating < 0 || rating > MAX_ADMIN_RATING) {
-    return res.status(400).json({ error: `Elo must be a whole number from 0 to ${MAX_ADMIN_RATING}.` });
+  if (
+    typeof rating !== 'number'
+    || !Number.isFinite(rating)
+    || Math.round(rating * 10) / 10 !== rating
+    || rating < 0
+    || rating > MAX_ADMIN_RATING
+  ) {
+    return res.status(400).json({
+      error: `Elo must be from 0 to ${MAX_ADMIN_RATING}, with at most one decimal place.`
+    });
   }
 
   const target = users.get(req.params.userId);
