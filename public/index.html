@@ -25,7 +25,7 @@
       <div class="signout-control">
         <button id="signoutBtn" type="button">Sign Out</button>
         <div id="signoutConfirmStep" style="display:none;">
-          <span id="signoutPrompt" role="status">Sign out?</span>
+          <span id="signoutPrompt" role="status">Sure?</span>
           <button id="cancelSignoutBtn" type="button">No</button>
           <button id="confirmSignoutBtn" class="danger-btn" type="button">Yes</button>
         </div>
@@ -59,7 +59,12 @@
       <h2>Settings</h2>
       <button id="settingsCloseBtn" class="auth-close" type="button" aria-label="Close settings">×</button>
     </div>
-    <button id="themeBtn" onclick="toggleTheme()">🌙 Dark Mode</button>
+    <hr class="settings-divider" />
+    <div class="settings-theme">
+      <span class="settings-section-label">Theme</span>
+      <button id="themeBtn" onclick="toggleTheme()">🌙 Dark Mode</button>
+    </div>
+    <hr class="settings-divider" />
     <div id="accountSettingsSection" style="display:none;">
       <h3>Account Customization</h3>
       <form id="profileForm">
@@ -69,9 +74,10 @@
         <button type="submit">Save Changes</button>
       </form>
       <p id="profileMessage" role="status"></p>
+      <hr class="settings-divider" />
       <button id="deleteAccountBtn" class="danger-btn" type="button">Delete Account</button>
       <div id="deleteConfirmStep" style="display:none;">
-        <p>This permanently deletes your account, rating, and username. The username will become available again.</p>
+        <p>This permanently deletes your account, rating, and username. The username will become available again. Are you sure you want to proceed?</p>
         <div class="delete-actions">
           <button id="cancelDeleteBtn" type="button">No</button>
           <button id="continueDeleteBtn" class="danger-btn" type="button">Yes</button>
