@@ -28,6 +28,7 @@ let replayMode = false;
 let replayMoves = [];
 let replayIndex = 0;
 let replayInterval = null;
+let signoutCountdownTimeout = null;
 
 function resetDeleteConfirmation() {
   $('deleteConfirmStep').style.display = 'none';
@@ -37,9 +38,50 @@ function resetDeleteConfirmation() {
 }
 
 function resetSignoutConfirmation() {
+  clearTimeout(signoutCountdownTimeout);
+  signoutCountdownTimeout = null;
   $('signoutBtn').style.display = 'inline-block';
   $('signoutConfirmStep').style.display = 'none';
+  $('confirmSignoutBtn').disabled = false;
+  $('confirmSignoutBtn').innerText = 'Yes';
+  $('cancelSignoutBtn').disabled = false;
+  $('signoutPrompt').innerText = 'Sign out?';
   $('signoutMessage').innerText = '';
+}
+
+async function completeSignout() {
+  $('confirmSignoutBtn').innerText = 'Signing out...';
+  $('confirmSignoutBtn').disabled = true;
+  $('cancelSignoutBtn').disabled = true;
+  try {
+    const response = await fetch('/api/signout', { method: 'POST' });
+    if (!response.ok) throw new Error('Could not sign out.');
+    accountVersion++;
+    updateAccount(null);
+    socket.disconnect();
+    socket.connect();
+  } catch (error) {
+    $('signoutMessage').innerText = error.message;
+    $('confirmSignoutBtn').innerText = 'Yes';
+    $('confirmSignoutBtn').disabled = false;
+    $('cancelSignoutBtn').disabled = false;
+  }
+}
+
+function runSignoutCountdown(secondsRemaining) {
+  $('confirmSignoutBtn').innerText = secondsRemaining;
+  if (secondsRemaining === 1) {
+    signoutCountdownTimeout = setTimeout(() => {
+      signoutCountdownTimeout = null;
+      $('confirmSignoutBtn').innerText = 'Yes';
+      $('confirmSignoutBtn').disabled = false;
+    }, 1000);
+    return;
+  }
+  signoutCountdownTimeout = setTimeout(
+    () => runSignoutCountdown(secondsRemaining - 1),
+    1000
+  );
 }
 
 function updateAccount(user) {
@@ -204,24 +246,17 @@ $('signoutBtn').addEventListener('click', () => {
   $('signoutBtn').style.display = 'none';
   $('signoutConfirmStep').style.display = 'flex';
   $('signoutMessage').innerText = '';
+  $('confirmSignoutBtn').disabled = true;
+  runSignoutCountdown(2);
 });
 $('cancelSignoutBtn').addEventListener('click', resetSignoutConfirmation);
-$('confirmSignoutBtn').addEventListener('click', async () => {
+$('confirmSignoutBtn').addEventListener('click', () => {
+  if ($('confirmSignoutBtn').disabled) return;
   if (currentMode === 'online' && currentRoom && !onlineGameEnded) {
     $('signoutMessage').innerText = 'Leave your online room before changing accounts.';
     return;
   }
-
-  try {
-    const response = await fetch('/api/signout', { method: 'POST' });
-    if (!response.ok) throw new Error('Could not sign out.');
-    accountVersion++;
-    updateAccount(null);
-    socket.disconnect();
-    socket.connect();
-  } catch (error) {
-    $('signoutMessage').innerText = error.message;
-  }
+  completeSignout();
 });
 loadAccount();
 
@@ -300,7 +335,7 @@ function backToMenu() {
   $('gameArea').style.display = 'none';
   $('waitScreen').style.display = 'none';
   $('spectatePrompt').style.display = 'none';
-  $('status').innerText = 'Select a game mode above';
+  $('status').innerText = 'Select a game mode';
 }
 
 function startLocalGame() {
