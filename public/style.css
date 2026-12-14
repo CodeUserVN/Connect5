@@ -23,7 +23,7 @@ body.dark {
 }
 
 body {
-  font-family: sans-serif;
+  font-family: "Google Sans", sans-serif;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -143,6 +143,7 @@ body {
 #accountPanel form input, #accountSettingsSection form input { width: 100%; box-sizing: border-box; }
 #accountPanel form button, #accountSettingsSection form button { margin-top: 2px; }
 #authMessage, #profileMessage { min-height: 18px; margin: 10px 0 0; color: var(--x); font-size: 13px; }
+#profileMessage.success { color: #16a34a; }
 .account-note { margin: 12px 0 0; line-height: 1.4; }
 
 .ping-row, #controls, #matchActions, #resignArea, #resignConfirmBox, #replayControls, #modeSelect {
@@ -230,6 +231,7 @@ body {
 #joinOnlineBtn { grid-column: 3; grid-row: 1; }
 
 input, button {
+  font-family: inherit;
   padding: 8px 14px;
   font-size: 14px;
   background: var(--card-bg);
