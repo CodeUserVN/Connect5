@@ -175,6 +175,7 @@ body {
   position: fixed;
   top: 16px;
   left: 16px;
+  z-index: 10;
   display: none;
   flex-direction: column;
   gap: 6px;
@@ -187,6 +188,56 @@ body {
   min-width: 145px;
   pointer-events: none;
 }
+
+#adminToggleBtn {
+  position: fixed;
+  top: 16px;
+  left: 205px;
+  z-index: 11;
+}
+
+#adminPanel {
+  position: fixed;
+  top: 64px;
+  left: 16px;
+  z-index: 12;
+  width: min(420px, calc(100vw - 32px));
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 16px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+
+.admin-panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.admin-panel-heading h2 { margin: 0; font-size: 18px; }
+.admin-panel-heading button { padding: 4px 9px; }
+.admin-search-label { display: block; margin-bottom: 6px; font-size: 13px; }
+#adminSearch { width: 100%; box-sizing: border-box; }
+#adminMessage { margin: 10px 0; font-size: 13px; }
+#adminResults { display: flex; flex-direction: column; gap: 8px; }
+.admin-account {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px;
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+}
+.admin-account-identity { min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.admin-account-identity strong { display: block; }
+.admin-account-rating { display: flex; flex-shrink: 0; align-items: center; gap: 6px; }
+.admin-account-rating input { width: 82px; padding: 6px; }
+.admin-account-rating button { padding: 6px 9px; }
 
 .ping-row { justify-content: space-between; gap: 12px; }
 .ping-label, .timer-label { opacity: 0.75; font-size: 12px; }
@@ -278,6 +329,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   position: relative;
   display: none;
   justify-content: center;
+  align-items: flex-start;
+  width: 760px;
   margin-top: 10px;
 }
 
@@ -327,7 +380,12 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .timer-box.low-game-time .timer-clock { color: var(--x); }
 .timer-clock { font-size: 22px; font-weight: 700; }
 
-#boardColumn { display: flex; flex-direction: column; align-items: center; }
+#boardColumn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
 
 #board {
   display: grid;
@@ -357,7 +415,44 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .cell:hover { background: var(--hover); }
 #matchActions { justify-content: space-between; width: 100%; margin-top: 14px; }
 #replayControls { gap: 6px; }
-#drawPrompt { position: absolute; left: calc(100% + 20px); top: 0; width: max-content; }
+#gameChat {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 20px);
+  display: flex;
+  flex-direction: column;
+  width: 300px;
+  height: 600px;
+  max-height: calc(100vh - 40px);
+  box-sizing: border-box;
+  padding: 14px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+#gameChat h2 { margin: 0 0 12px; font-size: 18px; }
+#chatMessages {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px;
+}
+.chat-message { overflow-wrap: anywhere; font-size: 14px; }
+.chat-author { margin-right: 5px; font-weight: 700; }
+.chat-message.own-message .chat-author { color: var(--o); }
+#chatForm { display: flex; gap: 8px; margin-top: 12px; }
+#chatInput { flex: 1; min-width: 0; }
+#drawPrompt {
+  position: static;
+  width: auto;
+  margin: 0 0 12px;
+  padding: 14px;
+  text-align: left;
+}
 #drawPrompt p { margin: 0 0 12px; font-weight: 600; font-size: 14px; }
 
 .cell.last-move {
@@ -374,3 +469,25 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .cell.winning-cell-inner-left { border-left-width: 0; }
 .cell.winning-cell-inner-top { border-top-width: 0; }
+
+@media (max-width: 1200px) {
+  #gameArea {
+    width: auto;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  #gameChat {
+    position: static;
+    width: min(760px, calc(100vw - 32px));
+    height: 360px;
+    margin-top: 20px;
+  }
+}
+
+@media (max-width: 370px) {
+  #adminToggleBtn {
+    top: 64px;
+    left: 16px;
+  }
+}
