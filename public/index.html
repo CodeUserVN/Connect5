@@ -25,7 +25,7 @@
       <div class="signout-control">
         <button id="signoutBtn" type="button">Sign Out</button>
         <div id="signoutConfirmStep" style="display:none;">
-          <span>Sign out?</span>
+          <span id="signoutPrompt" role="status">Sign out?</span>
           <button id="cancelSignoutBtn" type="button">No</button>
           <button id="confirmSignoutBtn" class="danger-btn" type="button">Yes</button>
         </div>
@@ -106,12 +106,12 @@
     </div>
   </div>
 
+  <p id="status">Select a game mode</p>
+
   <div id="modeSelect">
     <button onclick="setMode('local')">📱 Single-device Multiplayer</button>
     <button onclick="setMode('online')">🌐 Online Multiplayer</button>
   </div>
-
-  <p id="status">Select a game mode above</p>
 
   <div id="controls">
     <button onclick="backToMenu()" id="menuBtn">⬅️ Main Menu</button>
