@@ -19,6 +19,13 @@ const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
 const SESSION_COOKIE = 'c5_session';
 const STARTING_RATING = 1400;
+const MAX_ADMIN_RATING = 10000;
+const ADMIN_USERNAMES = new Set(
+  (process.env.ADMIN_USERNAMES || '')
+    .split(',')
+    .map(username => username.trim().replace(/^@/, '').toLowerCase())
+    .filter(Boolean)
+);
 const SESSION_MAX_AGE_SECONDS = 2592000;
 const SESSION_LIFETIME_MS = SESSION_MAX_AGE_SECONDS * 1000;
 const USERNAME_CHANGE_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
@@ -210,6 +217,10 @@ function getUserFromCookie(cookieHeader) {
   return users.get(session.userId);
 }
 
+function isAdminUser(user) {
+  return Boolean(user && ADMIN_USERNAMES.has(user.username.toLowerCase()));
+}
+
 function publicUser(user) {
   return {
     displayName: user.displayName,
@@ -218,6 +229,10 @@ function publicUser(user) {
     ratedGames: user.ratedGames,
     usernameChangeAvailableAt: (user.usernameChangedAt || 0) + USERNAME_CHANGE_COOLDOWN_MS
   };
+}
+
+function accountResponseUser(user) {
+  return { ...publicUser(user), isAdmin: isAdminUser(user) };
 }
 
 function setSessionCookie(req, res, token) {
@@ -262,7 +277,64 @@ function validSignup({ displayName, username, password, confirmPassword }) {
 
 app.get('/api/me', (req, res) => {
   const user = getUserFromCookie(req.headers.cookie || '');
-  res.json({ user: user ? publicUser(user) : null });
+  res.json({ user: user ? accountResponseUser(user) : null });
+});
+
+app.get('/api/admin/users', (req, res) => {
+  const user = getUserFromCookie(req.headers.cookie || '');
+  if (!user) return res.status(401).json({ error: 'Sign in to access the admin panel.' });
+  if (!isAdminUser(user)) return res.status(403).json({ error: 'Admin access required.' });
+
+  const query = typeof req.query.search === 'string'
+    ? req.query.search.trim().replace(/^@/, '').toLowerCase()
+    : '';
+  if (!query || query.length > 20) {
+    return res.status(400).json({ error: 'Enter a username to search.' });
+  }
+
+  const results = Array.from(users.values())
+    .filter(candidate => candidate.username.toLowerCase().includes(query))
+    .slice(0, 25)
+    .map(candidate => ({
+      id: candidate.id,
+      displayName: candidate.displayName,
+      username: candidate.username,
+      rating: candidate.rating
+    }));
+  res.json({ users: results });
+});
+
+app.patch('/api/admin/users/:userId/rating', async (req, res) => {
+  const user = getUserFromCookie(req.headers.cookie || '');
+  if (!user) return res.status(401).json({ error: 'Sign in to access the admin panel.' });
+  if (!isAdminUser(user)) return res.status(403).json({ error: 'Admin access required.' });
+
+  const rating = req.body?.rating;
+  if (!Number.isSafeInteger(rating) || rating < 0 || rating > MAX_ADMIN_RATING) {
+    return res.status(400).json({ error: `Elo must be a whole number from 0 to ${MAX_ADMIN_RATING}.` });
+  }
+
+  const target = users.get(req.params.userId);
+  if (!target) return res.status(404).json({ error: 'Account not found.' });
+
+  const previousRating = target.rating;
+  target.rating = rating;
+  try {
+    await saveUsers([target]);
+  } catch (error) {
+    target.rating = previousRating;
+    console.error('Could not save admin Elo change:', error);
+    return res.status(500).json({ error: 'Could not save the Elo change. Please try again.' });
+  }
+
+  res.json({
+    user: {
+      id: target.id,
+      displayName: target.displayName,
+      username: target.username,
+      rating: target.rating
+    }
+  });
 });
 
 app.patch('/api/profile', async (req, res) => {
@@ -293,6 +365,9 @@ app.patch('/api/profile', async (req, res) => {
   }
 
   const usernameChanged = username !== user.username.toLowerCase();
+  if (isAdminUser(user) && usernameChanged) {
+    return res.status(403).json({ error: 'Admin usernames cannot be changed while configured as admins.' });
+  }
   const now = Date.now();
   const usernameChangeAvailableAt = (user.usernameChangedAt || 0) + USERNAME_CHANGE_COOLDOWN_MS;
   if (usernameChanged && now < usernameChangeAvailableAt) {
@@ -321,7 +396,7 @@ app.patch('/api/profile', async (req, res) => {
     return res.status(500).json({ error: 'Could not save profile changes. Please try again.' });
   }
 
-  res.json({ user: publicUser(user) });
+  res.json({ user: accountResponseUser(user) });
 });
 
 app.post('/api/signup', async (req, res) => {
@@ -332,7 +407,10 @@ app.post('/api/signup', async (req, res) => {
     });
   }
 
-  const username = payload.username.toLowerCase();
+  const username = payload.username.trim().replace(/^@/, '').toLowerCase();
+  if (ADMIN_USERNAMES.has(username)) {
+    return res.status(403).json({ error: 'That username is reserved for an admin account.' });
+  }
   if (Array.from(users.values()).some(user => user.username.toLowerCase() === username)) {
     return res.status(409).json({ error: 'That username is already taken.' });
   }
@@ -364,7 +442,7 @@ app.post('/api/signup', async (req, res) => {
     console.error('Could not save account session:', error);
     return res.status(500).json({ error: 'Your account was created, but sign-in could not be saved. Please sign in.' });
   }
-  res.status(201).json({ user: publicUser(user) });
+  res.status(201).json({ user: accountResponseUser(user) });
 });
 
 app.post('/api/signin', async (req, res) => {
@@ -388,7 +466,7 @@ app.post('/api/signin', async (req, res) => {
     console.error('Could not save account session:', error);
     return res.status(500).json({ error: 'Could not save your sign-in. Please try again.' });
   }
-  res.json({ user: publicUser(user) });
+  res.json({ user: accountResponseUser(user) });
 });
 
 app.post('/api/signout', async (req, res) => {
@@ -413,6 +491,9 @@ app.post('/api/account/delete', async (req, res) => {
   const session = sessions.get(token);
   const user = session ? users.get(session.userId) : null;
   if (!user) return res.status(401).json({ error: 'Sign in again before deleting your account.' });
+  if (isAdminUser(user)) {
+    return res.status(403).json({ error: 'Admin accounts cannot be deleted while configured as admins.' });
+  }
 
   const username = typeof req.body?.username === 'string'
     ? req.body.username.trim().toLowerCase()
@@ -786,6 +867,26 @@ io.on('connection', socket => {
     });
     io.to(code).emit('pingUpdate', getPublicPlayers(r));
     io.to(code).emit('spectatorUpdate', r.spectators.length);
+  });
+
+  socket.on('sendChatMessage', payload => {
+    const roomCode = typeof payload?.roomCode === 'string' ? payload.roomCode.trim() : '';
+    const message = typeof payload?.message === 'string' ? payload.message.trim() : '';
+    if (!roomCode || !message || message.length > 300 || !socket.rooms.has(roomCode)) return;
+
+    const room = rooms[roomCode];
+    if (!room) return;
+    const player = room.players.find(candidate => candidate.id === socket.id);
+    const isSpectator = room.spectators.includes(socket.id);
+    if (!player && !isSpectator) return;
+
+    const user = socket.data.userId ? users.get(socket.data.userId) : null;
+    io.to(roomCode).emit('chatMessage', {
+      senderName: player?.account?.displayName || (player ? 'Guest' : user?.displayName || 'Spectator'),
+      senderSymbol: player?.symbol || null,
+      message,
+      timestamp: Date.now()
+    });
   });
 
   socket.on('cancelWait', code => {
