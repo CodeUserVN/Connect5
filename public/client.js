@@ -138,6 +138,7 @@ $('settingsBtn').addEventListener('click', () => {
   if (opening && currentUser) {
     fillProfileForm(currentUser);
     $('profileMessage').innerText = '';
+    $('profileMessage').classList.remove('success');
   }
 });
 $('settingsCloseBtn').addEventListener('click', () => {
@@ -156,6 +157,13 @@ $('continueDeleteBtn').addEventListener('click', () => {
   $('deleteCredentialsForm').querySelector('[name="username"]').focus();
 });
 $('cancelCredentialsBtn').addEventListener('click', resetDeleteConfirmation);
+$('settingsMenu').addEventListener('click', event => {
+  if (!(event.target instanceof Element)) return;
+  const control = event.target.closest('input, button');
+  if (!control || control.closest('#profileForm') && control.type === 'submit') return;
+  $('profileMessage').innerText = '';
+  $('profileMessage').classList.remove('success');
+});
 $('profileForm').addEventListener('submit', async event => {
   event.preventDefault();
   const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
@@ -170,8 +178,10 @@ $('profileForm').addEventListener('submit', async event => {
     accountVersion++;
     updateAccount(result.user);
     socket.emit('profileUpdated');
+    $('profileMessage').classList.add('success');
     $('profileMessage').innerText = 'Profile updated.';
   } catch (error) {
+    $('profileMessage').classList.remove('success');
     $('profileMessage').innerText = error.message;
   }
 });
@@ -259,13 +269,25 @@ $('confirmSignoutBtn').addEventListener('click', () => {
   completeSignout();
 });
 
+let outsideClickStartTarget = null;
+document.addEventListener('pointerdown', event => {
+  outsideClickStartTarget = event.target;
+}, true);
+
 document.addEventListener('click', event => {
-  if (!(event.target instanceof Element)) return;
+  const target = event.target;
+  const startTarget = outsideClickStartTarget instanceof Element
+    ? outsideClickStartTarget
+    : target;
+  outsideClickStartTarget = null;
+  if (!(target instanceof Element)) return;
+  const isOutside = (...selectors) => selectors.every(selector =>
+    !target.closest(selector) && !(startTarget instanceof Element && startTarget.closest(selector))
+  );
 
   if (
     $('settingsMenu').style.display !== 'none'
-    && !event.target.closest('#settingsMenu')
-    && !event.target.closest('#settingsBtn')
+    && isOutside('#settingsMenu', '#settingsBtn')
   ) {
     $('settingsMenu').style.display = 'none';
     $('settingsBtn').setAttribute('aria-expanded', 'false');
@@ -274,17 +296,14 @@ document.addEventListener('click', event => {
 
   if (
     $('authForms').style.display !== 'none'
-    && !event.target.closest('#authForms')
-    && !event.target.closest('#showSigninBtn')
-    && !event.target.closest('#showSignupBtn')
+    && isOutside('#authForms', '#showSigninBtn', '#showSignupBtn')
   ) {
     $('authForms').style.display = 'none';
   }
 
   if (
     $('signoutConfirmStep').style.display !== 'none'
-    && !event.target.closest('#signoutConfirmStep')
-    && !event.target.closest('#signoutBtn')
+    && isOutside('#signoutConfirmStep', '#signoutBtn')
   ) {
     resetSignoutConfirmation();
   }
