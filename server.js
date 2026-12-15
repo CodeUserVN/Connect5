@@ -87,9 +87,11 @@ async function initializeStorage() {
       password_salt TEXT NOT NULL,
       password_hash TEXT NOT NULL,
       rating DOUBLE PRECISION NOT NULL,
-      rated_games INTEGER NOT NULL
+      rated_games INTEGER NOT NULL,
+      banned BOOLEAN NOT NULL DEFAULT FALSE
     )
   `);
+  await pool.query('ALTER TABLE c5_users ADD COLUMN IF NOT EXISTS banned BOOLEAN NOT NULL DEFAULT FALSE');
   await pool.query(`
     CREATE TABLE IF NOT EXISTS c5_sessions (
       token TEXT PRIMARY KEY,
@@ -112,7 +114,8 @@ async function initializeStorage() {
       passwordSalt: row.password_salt,
       passwordHash: row.password_hash,
       rating: Number(row.rating),
-      ratedGames: row.rated_games
+      ratedGames: row.rated_games,
+      banned: row.banned
     });
   }
   for (const row of sessionResult.rows) {
@@ -132,8 +135,8 @@ async function saveUsers(usersToSave = Array.from(users.values())) {
         await client.query(`
           INSERT INTO c5_users (
             id, display_name, username, username_changed_at,
-            password_salt, password_hash, rating, rated_games
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            password_salt, password_hash, rating, rated_games, banned
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
           ON CONFLICT (id) DO UPDATE SET
             display_name = EXCLUDED.display_name,
             username = EXCLUDED.username,
@@ -141,7 +144,8 @@ async function saveUsers(usersToSave = Array.from(users.values())) {
             password_salt = EXCLUDED.password_salt,
             password_hash = EXCLUDED.password_hash,
             rating = EXCLUDED.rating,
-            rated_games = EXCLUDED.rated_games
+            rated_games = EXCLUDED.rated_games,
+            banned = EXCLUDED.banned
         `, [
           user.id,
           user.displayName,
@@ -150,7 +154,8 @@ async function saveUsers(usersToSave = Array.from(users.values())) {
           user.passwordSalt,
           user.passwordHash,
           user.rating,
-          user.ratedGames
+          user.ratedGames,
+          Boolean(user.banned)
         ]);
       }
       await client.query('COMMIT');
@@ -194,6 +199,53 @@ async function deleteSession(token) {
     return;
   }
   await saveSessions();
+}
+
+async function setAccountBanned(user, banned) {
+  if (pool) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('UPDATE c5_users SET banned = $2 WHERE id = $1', [user.id, banned]);
+      if (banned) {
+        await client.query('DELETE FROM c5_sessions WHERE user_id = $1', [user.id]);
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+    user.banned = banned;
+    if (banned) {
+      for (const [token, session] of sessions) {
+        if (session.userId === user.id) sessions.delete(token);
+      }
+    }
+    return;
+  }
+
+  const previousBanned = user.banned === true;
+  const revokedSessions = banned
+    ? Array.from(sessions.entries()).filter(([, session]) => session.userId === user.id)
+    : [];
+  user.banned = banned;
+  revokedSessions.forEach(([token]) => sessions.delete(token));
+  try {
+    await saveUsers([user]);
+    if (banned) await saveSessions();
+  } catch (error) {
+    user.banned = previousBanned;
+    revokedSessions.forEach(([token, session]) => sessions.set(token, session));
+    try {
+      await saveUsers([user]);
+      if (banned) await saveSessions();
+    } catch (rollbackError) {
+      console.error('Could not roll back account ban changes:', rollbackError);
+    }
+    throw error;
+  }
 }
 
 async function deleteUser(userId) {
@@ -299,9 +351,71 @@ app.get('/api/admin/users', (req, res) => {
       id: candidate.id,
       displayName: candidate.displayName,
       username: candidate.username,
-      rating: candidate.rating
+      rating: candidate.rating,
+      banned: candidate.banned === true,
+      isAdmin: isAdminUser(candidate)
     }));
   res.json({ users: results });
+});
+
+app.get('/api/admin/banned-users', (req, res) => {
+  const user = getUserFromCookie(req.headers.cookie || '');
+  if (!user) return res.status(401).json({ error: 'Sign in to access the admin panel.' });
+  if (!isAdminUser(user)) return res.status(403).json({ error: 'Admin access required.' });
+
+  const bannedUsers = Array.from(users.values())
+    .filter(candidate => candidate.banned === true)
+    .map(candidate => ({
+      id: candidate.id,
+      displayName: candidate.displayName,
+      username: candidate.username
+    }))
+    .sort((a, b) => a.username.localeCompare(b.username));
+  res.json({ users: bannedUsers });
+});
+
+app.patch('/api/admin/users/:userId/ban', async (req, res) => {
+  const user = getUserFromCookie(req.headers.cookie || '');
+  if (!user) return res.status(401).json({ error: 'Sign in to access the admin panel.' });
+  if (!isAdminUser(user)) return res.status(403).json({ error: 'Admin access required.' });
+
+  const banned = req.body?.banned;
+  if (typeof banned !== 'boolean') {
+    return res.status(400).json({ error: 'Choose whether the account should be banned.' });
+  }
+
+  const target = users.get(req.params.userId);
+  if (!target) return res.status(404).json({ error: 'Account not found.' });
+  if (banned && isAdminUser(target)) {
+    return res.status(403).json({ error: 'Admin accounts cannot be banned.' });
+  }
+
+  try {
+    await setAccountBanned(target, banned);
+  } catch (error) {
+    console.error('Could not update account ban status:', error);
+    return res.status(500).json({ error: 'Could not update the account ban status. Please try again.' });
+  }
+
+  if (banned) {
+    for (const connectedSocket of io.sockets.sockets.values()) {
+      if (connectedSocket.data.userId !== target.id) continue;
+      connectedSocket.data.userId = null;
+      connectedSocket.emit('accountBanned');
+      connectedSocket.disconnect(true);
+    }
+  }
+
+  res.json({
+    user: {
+      id: target.id,
+      displayName: target.displayName,
+      username: target.username,
+      rating: target.rating,
+      banned: target.banned === true,
+      isAdmin: isAdminUser(target)
+    }
+  });
 });
 
 app.patch('/api/admin/users/:userId/rating', async (req, res) => {
@@ -432,7 +546,8 @@ app.post('/api/signup', async (req, res) => {
     passwordSalt: salt,
     passwordHash: passwordHash(payload.password, salt),
     rating: STARTING_RATING,
-    ratedGames: 0
+    ratedGames: 0,
+    banned: false
   };
 
   users.set(user.id, user);
@@ -466,6 +581,9 @@ app.post('/api/signin', async (req, res) => {
 
   if (!user || !matches) {
     return res.status(401).json({ error: 'Incorrect username or password.' });
+  }
+  if (user.banned === true) {
+    return res.status(403).json({ error: 'This account is banned' });
   }
 
   try {
