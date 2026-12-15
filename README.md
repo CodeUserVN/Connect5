@@ -31,7 +31,7 @@ new sign-ups.
 
 Admins can ban non-admin accounts from the Admin panel. Banning revokes active
 sign-in sessions; banned accounts remain searchable and can be unbanned from
-their search result or the Banned players panel. A banned account cannot sign
+their search result or the Banned Accounts panel. A banned account cannot sign
 in and receives the message "This account is banned".
 
 ### In-game admin commands
