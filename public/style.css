@@ -248,6 +248,7 @@ body.ping-visible #bannedPlayersPanel {
 .admin-account-identity strong { display: block; }
 .admin-account-rating,
 .admin-account-actions { display: flex; flex-shrink: 0; align-items: center; gap: 6px; }
+.admin-account-actions { flex-wrap: wrap; justify-content: flex-end; max-width: 230px; }
 .admin-account-rating input { width: 82px; padding: 6px; }
 .admin-account-rating button { padding: 6px 9px; }
 .admin-account-actions button { padding: 6px 9px; }
