@@ -1245,12 +1245,6 @@ socket.on('chatMessage', payload => {
   appendChatMessage(payload);
 });
 
-socket.on('roomCommandResult', message => {
-  if (typeof message === 'string') {
-    appendChatMessage({ senderName: 'Command', senderSymbol: null, message });
-  }
-});
-
 socket.on('roomKicked', ({ reason } = {}) => {
   backToMenu();
   $('status').innerText = typeof reason === 'string' ? reason : 'You were removed from the room.';
