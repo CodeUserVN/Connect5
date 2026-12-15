@@ -512,6 +512,10 @@ function toggleTheme() {
   $('themeBtn').innerText = isDark ? '☀️ Light Mode' : '🌙 Dark Mode';
 }
 
+function updateAdminPanelPosition() {
+  document.body.classList.toggle('ping-visible', $('pingBar').style.display !== 'none');
+}
+
 function setMode(mode) {
   currentMode = mode;
   $('accountPanel').style.display = mode === 'online' ? 'block' : 'none';
@@ -547,6 +551,7 @@ function setMode(mode) {
     $('gameArea').style.display = 'none';
     $('status').innerText = 'Enter a room code or click Join Online Game to create one';
   }
+  updateAdminPanelPosition();
 }
 
 function updateGameTimeSetting() {
@@ -560,7 +565,11 @@ $('chatForm').addEventListener('submit', event => {
   event.preventDefault();
   const message = $('chatInput').value.trim();
   if (!message || currentMode !== 'online' || !currentRoom) return;
-  socket.emit('sendChatMessage', { roomCode: currentRoom, message });
+  if (message.startsWith('/')) {
+    socket.emit('roomCommand', { roomCode: currentRoom, command: message });
+  } else {
+    socket.emit('sendChatMessage', { roomCode: currentRoom, message });
+  }
   $('chatInput').value = '';
 });
 
@@ -575,6 +584,7 @@ function backToMenu() {
   mySymbol = '';
   localDeadline = activeTurnSymbol = turnDurationMs = null;
   $('roomInput').value = '';
+  $('friendlyModeInput').checked = false;
   $('joinOnlineBtn').disabled = false;
   updateGameTimeSetting();
   localLastMove = null;
@@ -583,6 +593,7 @@ function backToMenu() {
   $('modeSelect').style.display = 'flex';
   $('controls').style.display = 'none';
   $('pingBar').style.display = 'none';
+  updateAdminPanelPosition();
   $('gameArea').style.display = 'none';
   $('gameChat').style.display = 'none';
   clearChat();
@@ -1092,7 +1103,8 @@ function joinOnline() {
     roomCode,
     asSpectator: false,
     gameTimeMinutes,
-    moveTimeSeconds
+    moveTimeSeconds,
+    friendlyMode: $('friendlyModeInput').checked
   });
 }
 
@@ -1233,6 +1245,17 @@ socket.on('chatMessage', payload => {
   appendChatMessage(payload);
 });
 
+socket.on('roomCommandResult', message => {
+  if (typeof message === 'string') {
+    appendChatMessage({ senderName: 'Command', senderSymbol: null, message });
+  }
+});
+
+socket.on('roomKicked', ({ reason } = {}) => {
+  backToMenu();
+  $('status').innerText = typeof reason === 'string' ? reason : 'You were removed from the room.';
+});
+
 socket.on('pingUpdate', players => {
   if (currentMode !== 'online') return;
 
@@ -1318,7 +1341,9 @@ socket.on('gameOver', ({
   winningCells,
   playerTimesMs: times,
   ratingResults = [],
-  ratingError = false
+  ratingError = false,
+  friendlyMode = false,
+  ratingSuppressed = false
 }) => {
   if (currentMode !== 'online') return;
 
@@ -1337,7 +1362,9 @@ socket.on('gameOver', ({
     (_, symbol) => `${onlinePlayerNames[symbol]} (${symbol})`
   );
   let resultText = onlineGameResultText;
-  if (ratingError) {
+  if (friendlyMode || ratingSuppressed) {
+    resultText += ' Elo unchanged.';
+  } else if (ratingError) {
     resultText += ' Elo could not be saved; please contact the game administrator.';
   } else if (ratingResults.length) {
     const result = ratingResults.find(item => item.username === currentUser?.username);
