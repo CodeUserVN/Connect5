@@ -189,14 +189,17 @@ body {
   pointer-events: none;
 }
 
-#adminToggleBtn {
+#adminControls {
   position: fixed;
   top: 16px;
   left: 16px;
   z-index: 11;
+  display: flex;
+  gap: 8px;
 }
 
-#adminPanel {
+#adminPanel,
+#bannedPlayersPanel {
   position: fixed;
   top: 64px;
   left: 16px;
@@ -212,8 +215,9 @@ body {
   box-shadow: var(--shadow);
 }
 
-body.ping-visible #adminToggleBtn,
-body.ping-visible #adminPanel {
+body.ping-visible #adminControls,
+body.ping-visible #adminPanel,
+body.ping-visible #bannedPlayersPanel {
   left: 205px;
 }
 
@@ -228,7 +232,9 @@ body.ping-visible #adminPanel {
 .admin-search-label { display: block; margin-bottom: 6px; font-size: 13px; }
 #adminSearch { width: 100%; box-sizing: border-box; }
 #adminMessage { margin: 10px 0; font-size: 13px; }
-#adminResults { display: flex; flex-direction: column; gap: 8px; }
+#adminResults,
+#bannedPlayersResults { display: flex; flex-direction: column; gap: 8px; }
+#bannedPlayersMessage { margin: 10px 0; font-size: 13px; }
 .admin-account {
   display: flex;
   align-items: center;
@@ -240,9 +246,12 @@ body.ping-visible #adminPanel {
 }
 .admin-account-identity { min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
 .admin-account-identity strong { display: block; }
-.admin-account-rating { display: flex; flex-shrink: 0; align-items: center; gap: 6px; }
+.admin-account-rating,
+.admin-account-actions { display: flex; flex-shrink: 0; align-items: center; gap: 6px; }
 .admin-account-rating input { width: 82px; padding: 6px; }
 .admin-account-rating button { padding: 6px 9px; }
+.admin-account-actions button { padding: 6px 9px; }
+.admin-account-banned { color: var(--x); font-size: 12px; }
 
 .ping-row { justify-content: space-between; gap: 12px; }
 .ping-label, .timer-label { opacity: 0.75; font-size: 12px; }
@@ -498,7 +507,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 }
 
 @media (max-width: 640px) {
-  body.ping-visible #adminPanel {
+  body.ping-visible #adminPanel,
+  body.ping-visible #bannedPlayersPanel {
     left: 16px;
     top: 160px;
   }
