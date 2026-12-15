@@ -32,6 +32,7 @@ let signoutCountdownTimeout = null;
 let adminSearchTimeout = null;
 let adminSearchRequestId = 0;
 let adminAccounts = [];
+let bannedPlayersRequestId = 0;
 
 function resetDeleteConfirmation() {
   $('deleteConfirmStep').style.display = 'none';
@@ -86,6 +87,12 @@ function closeAdminPanel() {
   $('adminToggleBtn').setAttribute('aria-expanded', 'false');
 }
 
+function closeBannedPlayersPanel() {
+  bannedPlayersRequestId++;
+  $('bannedPlayersPanel').style.display = 'none';
+  $('bannedPlayersToggleBtn').setAttribute('aria-expanded', 'false');
+}
+
 function renderAdminAccounts(accounts) {
   $('adminResults').replaceChildren();
 
@@ -101,6 +108,12 @@ function renderAdminAccounts(accounts) {
     const username = document.createElement('span');
     username.textContent = `@${account.username}`;
     identity.append(displayName, username);
+    if (account.banned) {
+      const banned = document.createElement('span');
+      banned.className = 'admin-account-banned';
+      banned.textContent = 'Banned';
+      identity.append(banned);
+    }
 
     const rating = document.createElement('div');
     rating.className = 'admin-account-rating';
@@ -111,11 +124,67 @@ function renderAdminAccounts(accounts) {
     edit.textContent = '✏️';
     edit.setAttribute('aria-label', `Edit Elo for @${account.username}`);
     edit.addEventListener('click', () => beginAdminRatingEdit(account, rating));
-    rating.append(points, edit);
+    const actions = document.createElement('div');
+    actions.className = 'admin-account-actions';
+    actions.append(edit);
+    if (!account.isAdmin) {
+      const ban = document.createElement('button');
+      ban.type = 'button';
+      ban.textContent = account.banned ? 'Unban' : 'Ban';
+      ban.setAttribute('aria-label', `${account.banned ? 'Unban' : 'Ban'} @${account.username}`);
+      if (!account.banned) ban.classList.add('danger-btn');
+      ban.addEventListener('click', () => changeAdminBan(account, !account.banned, ban));
+      actions.append(ban);
+    }
+    rating.append(points, actions);
 
     row.append(identity, rating);
     $('adminResults').appendChild(row);
   });
+}
+
+function renderBannedPlayers(accounts) {
+  $('bannedPlayersResults').replaceChildren();
+  accounts.forEach(account => {
+    const row = document.createElement('div');
+    row.className = 'admin-account';
+    row.setAttribute('role', 'listitem');
+
+    const identity = document.createElement('div');
+    identity.className = 'admin-account-identity';
+    const displayName = document.createElement('strong');
+    displayName.textContent = account.displayName;
+    const username = document.createElement('span');
+    username.textContent = `@${account.username}`;
+    identity.append(displayName, username);
+
+    const unban = document.createElement('button');
+    unban.type = 'button';
+    unban.textContent = 'Unban';
+    unban.setAttribute('aria-label', `Unban @${account.username}`);
+    unban.addEventListener('click', () => changeAdminBan(account, false, unban));
+    row.append(identity, unban);
+    $('bannedPlayersResults').appendChild(row);
+  });
+}
+
+async function loadBannedPlayers() {
+  const requestId = ++bannedPlayersRequestId;
+  $('bannedPlayersMessage').innerText = 'Loading...';
+  try {
+    const response = await fetch('/api/admin/banned-users');
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Could not load banned players.');
+    if (requestId !== bannedPlayersRequestId) return;
+    renderBannedPlayers(result.users);
+    $('bannedPlayersMessage').innerText = result.users.length
+      ? `${result.users.length} banned account${result.users.length === 1 ? '' : 's'}.`
+      : 'There are no banned players.';
+  } catch (error) {
+    if (requestId !== bannedPlayersRequestId) return;
+    renderBannedPlayers([]);
+    $('bannedPlayersMessage').innerText = error.message;
+  }
 }
 
 function beginAdminRatingEdit(account, container) {
@@ -177,6 +246,33 @@ async function saveAdminRating(account, input, saveButton, cancelButton) {
     $('adminMessage').innerText = error.message;
     saveButton.disabled = false;
     cancelButton.disabled = false;
+  }
+}
+
+async function changeAdminBan(account, banned, button) {
+  button.disabled = true;
+  try {
+    const response = await fetch(`/api/admin/users/${encodeURIComponent(account.id)}/ban`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ banned })
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Could not update the account ban status.');
+
+    Object.assign(account, result.user);
+    adminAccounts = adminAccounts.map(candidate =>
+      candidate.id === account.id ? { ...candidate, ...result.user } : candidate
+    );
+    renderAdminAccounts(adminAccounts);
+    $('adminMessage').innerText = `${banned ? 'Banned' : 'Unbanned'} @${account.username}.`;
+    if ($('bannedPlayersPanel').style.display !== 'none') {
+      await loadBannedPlayers();
+    }
+  } catch (error) {
+    $('adminMessage').innerText = error.message;
+    $('bannedPlayersMessage').innerText = error.message;
+    button.disabled = false;
   }
 }
 
@@ -256,8 +352,11 @@ function updateAccount(user) {
   $('accountProfile').style.display = user ? 'flex' : 'none';
   $('accountSettingsSection').style.display = user ? 'block' : 'none';
   $('settingsAccountHint').style.display = user ? 'none' : 'block';
-  $('adminToggleBtn').style.display = user?.isAdmin ? 'block' : 'none';
-  if (!user?.isAdmin) closeAdminPanel();
+  $('adminControls').style.display = user?.isAdmin ? 'flex' : 'none';
+  if (!user?.isAdmin) {
+    closeAdminPanel();
+    closeBannedPlayersPanel();
+  }
   $('authForms').style.display = 'none';
   $('accountDisplayName').innerText = user?.displayName || '';
   $('accountUsername').innerText = user ? `@${user.username}` : '';
@@ -319,15 +418,34 @@ $('adminToggleBtn').addEventListener('click', event => {
     closeAdminPanel();
     return;
   }
+  closeBannedPlayersPanel();
   $('adminPanel').style.display = 'block';
   $('adminToggleBtn').setAttribute('aria-expanded', 'true');
   $('adminSearch').focus();
+});
+$('bannedPlayersToggleBtn').addEventListener('click', event => {
+  outsideClickStartTarget = null;
+  event.stopPropagation();
+  const opening = $('bannedPlayersPanel').style.display === 'none';
+  if (!opening) {
+    closeBannedPlayersPanel();
+    return;
+  }
+  closeAdminPanel();
+  $('bannedPlayersPanel').style.display = 'block';
+  $('bannedPlayersToggleBtn').setAttribute('aria-expanded', 'true');
+  loadBannedPlayers();
 });
 $('adminPanel').addEventListener('click', event => {
   outsideClickStartTarget = null;
   event.stopPropagation();
 });
+$('bannedPlayersPanel').addEventListener('click', event => {
+  outsideClickStartTarget = null;
+  event.stopPropagation();
+});
 $('adminCloseBtn').addEventListener('click', closeAdminPanel);
+$('bannedPlayersCloseBtn').addEventListener('click', closeBannedPlayersPanel);
 $('adminSearch').addEventListener('input', searchAdminAccounts);
 $('deleteAccountBtn').addEventListener('click', () => {
   resetDeleteConfirmation();
@@ -494,9 +612,15 @@ document.addEventListener('click', event => {
 
   if (
     $('adminPanel').style.display !== 'none'
-    && isOutside('#adminPanel', '#adminToggleBtn')
+    && isOutside('#adminPanel', '#adminControls')
   ) {
     closeAdminPanel();
+  }
+  if (
+    $('bannedPlayersPanel').style.display !== 'none'
+    && isOutside('#bannedPlayersPanel', '#adminControls')
+  ) {
+    closeBannedPlayersPanel();
   }
 });
 loadAccount();
@@ -1229,6 +1353,14 @@ socket.on('accountDeleted', () => {
   $('settingsMenu').style.display = 'block';
   $('settingsBtn').setAttribute('aria-expanded', 'true');
   $('settingsAccountHint').innerText = 'This account was deleted from another session.';
+});
+
+socket.on('accountBanned', () => {
+  accountVersion++;
+  backToMenu();
+  updateAccount(null);
+  showAuthForm('signin');
+  $('authMessage').innerText = 'This account is banned';
 });
 
 socket.on('spectatorUpdate', count => {
