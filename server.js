@@ -625,7 +625,7 @@ function calculateRatingChange(player, opponent, score) {
   return Math.round(kFactor * (score - expectedScore) * 10) / 10;
 }
 
-async function finishGame(code, room, { winner, reason, winningCells }) {
+async function finishGame(code, room, { winner, reason, winningCells, suppressRating = false }) {
   clearTimer(room);
   room.playerTimeRemaining = getPlayerTimes(room);
   room.turnStartedAt = null;
@@ -637,7 +637,7 @@ async function finishGame(code, room, { winner, reason, winningCells }) {
   const userX = playerX?.userId ? users.get(playerX.userId) : null;
   const userO = playerO?.userId ? users.get(playerO.userId) : null;
 
-  if (userX && userO && userX.id !== userO.id) {
+  if (!suppressRating && !room.friendlyMode && userX && userO && userX.id !== userO.id) {
     const oldValues = [userX, userO].map(user => ({
       user,
       rating: user.rating,
@@ -676,6 +676,8 @@ async function finishGame(code, room, { winner, reason, winningCells }) {
     moves: room.moves,
     playerTimesMs: getPlayerTimes(room),
     winningCells,
+    friendlyMode: room.friendlyMode,
+    ratingSuppressed: suppressRating,
     ratingResults,
     ratingError
   });
@@ -754,6 +756,34 @@ function findWinningCells(board, r, c, sym) {
   return [];
 }
 
+function settleRoomClock(room) {
+  clearTimer(room);
+  room.playerTimeRemaining = getPlayerTimes(room);
+  room.turnStartedAt = null;
+}
+
+function emitRoomGameState(code, room) {
+  io.to(code).emit('gameState', {
+    board: room.board,
+    players: getPublicPlayers(room),
+    spectatorCount: room.spectators.length,
+    turn: room.turn,
+    remainingMs: room.turnDeadline ? Math.max(0, room.turnDeadline - Date.now()) : TURN_TIME,
+    playerTimesMs: getPlayerTimes(room),
+    lastMove: room.lastMove,
+    moves: room.moves
+  });
+}
+
+function emitCommandNotice(code, player, message) {
+  io.to(code).emit('chatMessage', {
+    senderName: 'Admin',
+    senderSymbol: player?.symbol || null,
+    message,
+    timestamp: Date.now()
+  });
+}
+
 io.on('connection', socket => {
   socket.data.userId = getUserFromCookie(socket.request.headers.cookie || '')?.id || null;
 
@@ -790,6 +820,7 @@ io.on('connection', socket => {
         && requestedMoveTime <= MAX_MOVE_TIME_SECONDS
       ? Math.round(requestedMoveTime)
       : DEFAULT_MOVE_TIME_SECONDS;
+    const friendlyMode = payload?.friendlyMode === true;
 
     if (!code) {
       code = generateCode();
@@ -826,11 +857,13 @@ io.on('connection', socket => {
         turnGraceMs: 0,
         turnGraceDeadline: null,
         timerInterval: null,
+        initialGameTimeMs: gameTimeMinutes * 60 * 1000,
         playerTimeRemaining: {
           X: gameTimeMinutes * 60 * 1000,
           O: gameTimeMinutes * 60 * 1000
         },
         moveTimeMs: moveTimeSeconds * 1000,
+        friendlyMode,
         lastMove: null,
         moves: []
       };
@@ -897,6 +930,233 @@ io.on('connection', socket => {
     });
   });
 
+  socket.on('roomCommand', async payload => {
+    const roomCode = typeof payload?.roomCode === 'string' ? payload.roomCode.trim() : '';
+    const command = typeof payload?.command === 'string' ? payload.command.trim() : '';
+    const respond = message => socket.emit('roomCommandResult', message);
+    if (!roomCode || !command || command.length > 80 || !socket.rooms.has(roomCode)) {
+      return respond('Invalid command or room.');
+    }
+
+    const room = rooms[roomCode];
+    if (!room) return respond('This room is no longer active.');
+    const actor = room.players.find(player => player.id === socket.id);
+    const isSpectator = room.spectators.includes(socket.id);
+    if (!actor && !isSpectator) return respond('You are not a member of this room.');
+
+    const user = socket.data.userId ? users.get(socket.data.userId) : null;
+    if (!isAdminUser(user)) return respond('Only configured admins can use room commands.');
+
+    const [name, ...args] = command.split(/\s+/);
+    const commandName = name.toLowerCase();
+    if (commandName === '/time' && !args.length) return;
+    const activeGame = () => {
+      if (room.players.length < 2 || !room.turnDeadline) {
+        respond('This command requires an active multiplayer game.');
+        return false;
+      }
+      if (Date.now() >= room.turnGraceDeadline) {
+        finishTimedOutGame(roomCode, room);
+        respond('The game has already ended because the turn timer expired.');
+        return false;
+      }
+      return true;
+    };
+
+    if (commandName === '/win' || commandName === '/lose') {
+      if (args.length || !actor) return respond('Only a player can use /win or /lose, with no arguments.');
+      if (!activeGame()) return;
+
+      const opponent = room.players.find(player => player.id !== socket.id);
+      if (!opponent) return respond('There is no opponent in this room.');
+      const winner = commandName === '/win' ? actor.symbol : opponent.symbol;
+      const reason = commandName === '/win'
+        ? `Player ${actor.symbol} wins by admin command.`
+        : `Player ${actor.symbol} loses by admin command. Player ${opponent.symbol} wins!`;
+      await finishGame(roomCode, room, { winner, reason, suppressRating: true });
+      return respond('Game ended. Elo was not changed.');
+    }
+
+    if (commandName === '/undo') {
+      if (args.length > 1 || (args.length === 1 && !/^[1-9]\d*$/.test(args[0]))) {
+        return respond('Usage: /undo [positive number].');
+      }
+      if (!activeGame()) return;
+      if (!actor) return respond('Only a player can use /undo.');
+      if (room.turn !== actor.symbol) return respond('You can only use /undo during your turn.');
+
+      const count = args.length ? Number(args[0]) : 1;
+      if (!Number.isSafeInteger(count) || count > room.moves.length) {
+        return respond(`Cannot undo ${count} move(s).`);
+      }
+
+      settleRoomClock(room);
+      for (let index = 0; index < count; index++) {
+        const move = room.moves.pop();
+        const timeAdded = Number.isFinite(move.timeAddedMs) ? move.timeAddedMs : room.moveTimeMs;
+        room.playerTimeRemaining[move.symbol] = Math.max(
+          0,
+          room.playerTimeRemaining[move.symbol] - timeAdded
+        );
+      }
+
+      room.board = Array.from({ length: BOARD_SIZE }, () => Array(BOARD_SIZE).fill(null));
+      room.moves.forEach(move => {
+        room.board[move.row][move.col] = move.symbol;
+      });
+      const lastMove = room.moves[room.moves.length - 1];
+      room.lastMove = lastMove ? { row: lastMove.row, col: lastMove.col } : null;
+      room.turn = lastMove ? (lastMove.symbol === 'X' ? 'O' : 'X') : 'X';
+
+      startTimer(roomCode);
+      emitRoomGameState(roomCode, room);
+      emitCommandNotice(roomCode, actor, `Admin used /undo ${count}.`);
+      return respond(`Undid ${count} move(s).`);
+    }
+
+    if (commandName === '/swap') {
+      if (args.length) return respond('Usage: /swap.');
+      if (!activeGame()) return;
+
+      settleRoomClock(room);
+      room.board = room.board.map(row => row.map(symbol =>
+        symbol === 'X' ? 'O' : symbol === 'O' ? 'X' : null
+      ));
+      room.moves.forEach(move => {
+        move.symbol = move.symbol === 'X' ? 'O' : 'X';
+      });
+      room.players.forEach(player => {
+        player.symbol = player.symbol === 'X' ? 'O' : 'X';
+        io.to(player.id).emit('playerAssigned', {
+          symbol: player.symbol,
+          roomCode
+        });
+      });
+      [room.playerTimeRemaining.X, room.playerTimeRemaining.O] = [
+        room.playerTimeRemaining.O,
+        room.playerTimeRemaining.X
+      ];
+      startTimer(roomCode);
+      emitRoomGameState(roomCode, room);
+      emitCommandNotice(roomCode, actor, 'Admin swapped X and O. The turn symbol was unchanged.');
+      return respond('Swapped X and O. The turn symbol was unchanged.');
+    }
+
+    if (commandName === '/kick') {
+      if (args.length !== 1 || !/^(x|o|all)$/i.test(args[0])) {
+        return respond('Usage: /kick x, /kick o, or /kick all.');
+      }
+
+      const requestedTarget = args[0].toLowerCase();
+      if (requestedTarget === 'all') {
+        clearTimer(room);
+        delete rooms[roomCode];
+        const roomSockets = await io.in(roomCode).fetchSockets();
+        roomSockets.forEach(roomSocket => {
+          roomSocket.emit('roomKicked', { reason: 'The room was closed by an admin.' });
+          roomSocket.leave(roomCode);
+        });
+        return;
+      }
+
+      const target = requestedTarget
+        ? room.players.find(player => player.symbol === requestedTarget.toUpperCase())
+        : null;
+      if (!target) {
+        return respond(`There is no Player ${requestedTarget.toUpperCase()} in this room.`);
+      }
+
+      const targetSocket = io.sockets.sockets.get(target.id);
+      if (room.players.length === 2) {
+        const winner = target.symbol === 'X' ? 'O' : 'X';
+        await finishGame(roomCode, room, {
+          winner,
+          reason: `Player ${target.symbol} was kicked. Player ${winner} wins!`,
+          suppressRating: true
+        });
+      } else {
+        clearTimer(room);
+        room.players = room.players.filter(player => player.id !== target.id);
+        room.spectators = room.spectators.filter(id => id !== target.id);
+        delete rooms[roomCode];
+      }
+
+      targetSocket?.emit('roomKicked', { reason: 'You were kicked from the room. Elo was not changed.' });
+      targetSocket?.leave(roomCode);
+      if (!room.players.some(player => player.id === target.id)) {
+        emitCommandNotice(roomCode, actor, `Player ${target.symbol} was kicked. Elo was not changed.`);
+      }
+      return respond(target.id === socket.id
+        ? 'You left the room. Elo was not changed.'
+        : `Player ${target.symbol} was kicked. Elo was not changed.`);
+    }
+
+    if (commandName === '/time') {
+      if (args.length < 2 || !/^(x|o|all)$/i.test(args[0])) {
+        return respond('Usage: /time x|o|all set <seconds>, /time x|o|all reduce <seconds>, /time x|o|all add <seconds>, or /time x|o|all reset.');
+      }
+
+      const target = args[0].toLowerCase();
+      const action = args[1].toLowerCase();
+      const validActions = ['set', 'reduce', 'add', 'reset'];
+      if (!validActions.includes(action)) {
+        return respond('Usage: /time x|o|all set <seconds>, /time x|o|all reduce <seconds>, /time x|o|all add <seconds>, or /time x|o|all reset.');
+      }
+      if (
+        (action === 'reset' && args.length !== 2)
+        || (action !== 'reset' && (
+          args.length !== 3
+          || !/^\d+$/.test(args[2])
+          || !Number.isSafeInteger(Number(args[2]))
+          || Number(args[2]) > Math.floor(Number.MAX_SAFE_INTEGER / 1000)
+        ))
+      ) {
+        return respond(action === 'reset'
+          ? 'Usage: /time x|o|all reset.'
+          : `Usage: /time x|o|all ${action} <non-negative whole seconds>.`);
+      }
+      if (!activeGame()) return;
+
+      const seconds = action === 'reset' ? null : Number(args[2]);
+      const changeMs = seconds === null ? null : seconds * 1000;
+      const targets = target === 'all' ? ['X', 'O'] : [target.toUpperCase()];
+      const currentTimes = getPlayerTimes(room);
+      if (action === 'add' && targets.some(symbol =>
+        currentTimes[symbol] + changeMs > Number.MAX_SAFE_INTEGER
+      )) {
+        return respond('The resulting game time is too large.');
+      }
+
+      settleRoomClock(room);
+      targets.forEach(symbol => {
+        if (action === 'set') {
+          room.playerTimeRemaining[symbol] = changeMs;
+        } else if (action === 'reduce') {
+          room.playerTimeRemaining[symbol] = Math.max(0, room.playerTimeRemaining[symbol] - changeMs);
+        } else if (action === 'add') {
+          room.playerTimeRemaining[symbol] += changeMs;
+        } else {
+          room.playerTimeRemaining[symbol] = room.initialGameTimeMs;
+        }
+      });
+
+      startTimer(roomCode);
+      const targetLabel = target === 'all' ? 'both players' : `Player ${target.toUpperCase()}`;
+      const possessiveTarget = target === 'all' ? "both players'" : `${targetLabel}'s`;
+      const detail = action === 'reset'
+        ? `reset ${possessiveTarget} time to the room's game setting`
+        : action === 'set'
+          ? `set ${possessiveTarget} time to ${seconds} second${seconds === 1 ? '' : 's'}`
+          : action === 'reduce'
+            ? `reduced ${possessiveTarget} time by ${seconds} second${seconds === 1 ? '' : 's'}`
+            : `added ${seconds} second${seconds === 1 ? '' : 's'} to ${possessiveTarget} time`;
+      emitCommandNotice(roomCode, actor, `Admin ${detail}.`);
+      return respond(`Updated the time for ${targetLabel}.`);
+    }
+
+    respond('Unknown command. Available: /win, /lose, /undo, /swap, /kick, /time.');
+  });
+
   socket.on('cancelWait', code => {
     const r = rooms[code];
     if (!r) return;
@@ -933,8 +1193,7 @@ io.on('connection', socket => {
     r.board[row][col] = player.symbol;
     r.playerTimeRemaining[player.symbol] += r.moveTimeMs;
     r.lastMove = { row, col };
-    r.moves.push({ row, col, symbol: player.symbol });
-
+    r.moves.push({ row, col, symbol: player.symbol, timeAddedMs: r.moveTimeMs });
     const winningCells = findWinningCells(r.board, row, col, player.symbol);
     if (winningCells.length) {
       clearTimer(r);
