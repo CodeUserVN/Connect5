@@ -210,12 +210,12 @@ async function loadBannedPlayers() {
   try {
     const response = await fetch('/api/admin/banned-users');
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'Could not load banned players.');
+    if (!response.ok) throw new Error(result.error || 'Could not load banned accounts.');
     if (requestId !== bannedPlayersRequestId) return;
     renderBannedPlayers(result.users);
     $('bannedPlayersMessage').innerText = result.users.length
       ? `${result.users.length} banned account${result.users.length === 1 ? '' : 's'}.`
-      : 'There are no banned players.';
+      : 'There are no banned accounts.';
   } catch (error) {
     if (requestId !== bannedPlayersRequestId) return;
     renderBannedPlayers([]);
@@ -319,7 +319,7 @@ function searchAdminAccounts() {
   if (!query) {
     adminAccounts = [];
     renderAdminAccounts(adminAccounts);
-    $('adminMessage').innerText = 'Search by username to edit Elo.';
+    $('adminMessage').innerText = 'Search by username to modify accounts.';
     return;
   }
 
