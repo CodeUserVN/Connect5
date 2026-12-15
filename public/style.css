@@ -192,7 +192,7 @@ body {
 #adminToggleBtn {
   position: fixed;
   top: 16px;
-  left: 205px;
+  left: 16px;
   z-index: 11;
 }
 
@@ -210,6 +210,11 @@ body {
   border: 1px solid var(--card-border);
   border-radius: 12px;
   box-shadow: var(--shadow);
+}
+
+body.ping-visible #adminToggleBtn,
+body.ping-visible #adminPanel {
+  left: 205px;
 }
 
 .admin-panel-heading {
@@ -269,7 +274,7 @@ body {
   border-radius: 10px;
   box-shadow: var(--shadow);
 }
-#gameTimeSetting, #moveTimeSetting {
+#gameTimeSetting, #moveTimeSetting, #friendlyModeSetting {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -278,6 +283,13 @@ body {
   font-size: 13px;
 }
 #gameTimeInput, #moveTimeInput { width: 58px; padding: 8px; }
+#friendlyModeInput {
+  width: 18px;
+  height: 18px;
+  margin: 0 20px 0 0;
+  padding: 0;
+  box-shadow: none;
+}
 #menuBtn { grid-column: 1; grid-row: 1; }
 #joinOnlineBtn { grid-column: 3; grid-row: 1; }
 
@@ -485,9 +497,9 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   }
 }
 
-@media (max-width: 370px) {
-  #adminToggleBtn {
-    top: 64px;
+@media (max-width: 640px) {
+  body.ping-visible #adminPanel {
     left: 16px;
+    top: 160px;
   }
 }
