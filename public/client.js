@@ -133,7 +133,15 @@ function renderAdminAccounts(accounts) {
       ban.textContent = account.banned ? 'Unban' : 'Ban';
       ban.setAttribute('aria-label', `${account.banned ? 'Unban' : 'Ban'} @${account.username}`);
       if (!account.banned) ban.classList.add('danger-btn');
-      ban.addEventListener('click', () => changeAdminBan(account, !account.banned, ban));
+      ban.addEventListener('click', () => {
+        beginAdminBanConfirmation(
+          account,
+          actions,
+          !account.banned,
+          () => renderAdminAccounts(adminAccounts),
+          edit
+        );
+      });
       actions.append(ban);
     }
     rating.append(points, actions);
@@ -141,6 +149,26 @@ function renderAdminAccounts(accounts) {
     row.append(identity, rating);
     $('adminResults').appendChild(row);
   });
+}
+
+function beginAdminBanConfirmation(account, actions, banned, onCancel, leadingButton = null) {
+  const prompt = document.createElement('span');
+  prompt.textContent = `${banned ? 'Ban' : 'Unban'} @${account.username}?`;
+
+  const confirm = document.createElement('button');
+  confirm.type = 'button';
+  confirm.textContent = 'Yes';
+  if (banned) confirm.classList.add('danger-btn');
+  confirm.setAttribute('aria-label', `Confirm ${banned ? 'ban' : 'unban'} for @${account.username}`);
+  confirm.addEventListener('click', () => changeAdminBan(account, banned, confirm));
+
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = 'Cancel';
+  cancel.addEventListener('click', onCancel);
+
+  actions.replaceChildren(...(leadingButton ? [leadingButton] : []), prompt, confirm, cancel);
+  confirm.focus();
 }
 
 function renderBannedPlayers(accounts) {
@@ -158,12 +186,20 @@ function renderBannedPlayers(accounts) {
     username.textContent = `@${account.username}`;
     identity.append(displayName, username);
 
+    const actions = document.createElement('div');
+    actions.className = 'admin-account-actions';
     const unban = document.createElement('button');
     unban.type = 'button';
     unban.textContent = 'Unban';
     unban.setAttribute('aria-label', `Unban @${account.username}`);
-    unban.addEventListener('click', () => changeAdminBan(account, false, unban));
-    row.append(identity, unban);
+    unban.addEventListener('click', () => beginAdminBanConfirmation(
+      account,
+      actions,
+      false,
+      () => renderBannedPlayers(accounts)
+    ));
+    actions.append(unban);
+    row.append(identity, actions);
     $('bannedPlayersResults').appendChild(row);
   });
 }
