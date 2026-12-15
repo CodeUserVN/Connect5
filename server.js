@@ -775,11 +775,11 @@ function emitRoomGameState(code, room) {
   });
 }
 
-function emitCommandNotice(code, player, message) {
+function emitAdminCommand(code, player, command) {
   io.to(code).emit('chatMessage', {
     senderName: 'Admin',
     senderSymbol: player?.symbol || null,
-    message,
+    message: command,
     timestamp: Date.now()
   });
 }
@@ -933,61 +933,59 @@ io.on('connection', socket => {
   socket.on('roomCommand', async payload => {
     const roomCode = typeof payload?.roomCode === 'string' ? payload.roomCode.trim() : '';
     const command = typeof payload?.command === 'string' ? payload.command.trim() : '';
-    const respond = message => socket.emit('roomCommandResult', message);
     if (!roomCode || !command || command.length > 80 || !socket.rooms.has(roomCode)) {
-      return respond('Invalid command or room.');
+      return;
     }
 
     const room = rooms[roomCode];
-    if (!room) return respond('This room is no longer active.');
+    if (!room) return;
     const actor = room.players.find(player => player.id === socket.id);
     const isSpectator = room.spectators.includes(socket.id);
-    if (!actor && !isSpectator) return respond('You are not a member of this room.');
+    if (!actor && !isSpectator) return;
 
     const user = socket.data.userId ? users.get(socket.data.userId) : null;
-    if (!isAdminUser(user)) return respond('Only configured admins can use room commands.');
+    if (!isAdminUser(user)) return;
+    emitAdminCommand(roomCode, actor, command);
 
     const [name, ...args] = command.split(/\s+/);
     const commandName = name.toLowerCase();
     if (commandName === '/time' && !args.length) return;
     const activeGame = () => {
       if (room.players.length < 2 || !room.turnDeadline) {
-        respond('This command requires an active multiplayer game.');
         return false;
       }
       if (Date.now() >= room.turnGraceDeadline) {
         finishTimedOutGame(roomCode, room);
-        respond('The game has already ended because the turn timer expired.');
         return false;
       }
       return true;
     };
 
     if (commandName === '/win' || commandName === '/lose') {
-      if (args.length || !actor) return respond('Only a player can use /win or /lose, with no arguments.');
+      if (args.length || !actor) return;
       if (!activeGame()) return;
 
       const opponent = room.players.find(player => player.id !== socket.id);
-      if (!opponent) return respond('There is no opponent in this room.');
+      if (!opponent) return;
       const winner = commandName === '/win' ? actor.symbol : opponent.symbol;
       const reason = commandName === '/win'
         ? `Player ${actor.symbol} wins by admin command.`
         : `Player ${actor.symbol} loses by admin command. Player ${opponent.symbol} wins!`;
       await finishGame(roomCode, room, { winner, reason, suppressRating: true });
-      return respond('Game ended. Elo was not changed.');
+      return;
     }
 
     if (commandName === '/undo') {
       if (args.length > 1 || (args.length === 1 && !/^[1-9]\d*$/.test(args[0]))) {
-        return respond('Usage: /undo [positive number].');
+        return;
       }
       if (!activeGame()) return;
-      if (!actor) return respond('Only a player can use /undo.');
-      if (room.turn !== actor.symbol) return respond('You can only use /undo during your turn.');
+      if (!actor) return;
+      if (room.turn !== actor.symbol) return;
 
       const count = args.length ? Number(args[0]) : 1;
       if (!Number.isSafeInteger(count) || count > room.moves.length) {
-        return respond(`Cannot undo ${count} move(s).`);
+        return;
       }
 
       settleRoomClock(room);
@@ -1010,12 +1008,11 @@ io.on('connection', socket => {
 
       startTimer(roomCode);
       emitRoomGameState(roomCode, room);
-      emitCommandNotice(roomCode, actor, `Admin used /undo ${count}.`);
-      return respond(`Undid ${count} move(s).`);
+      return;
     }
 
     if (commandName === '/swap') {
-      if (args.length) return respond('Usage: /swap.');
+      if (args.length) return;
       if (!activeGame()) return;
 
       settleRoomClock(room);
@@ -1038,13 +1035,12 @@ io.on('connection', socket => {
       ];
       startTimer(roomCode);
       emitRoomGameState(roomCode, room);
-      emitCommandNotice(roomCode, actor, 'Admin swapped X and O. The turn symbol was unchanged.');
-      return respond('Swapped X and O. The turn symbol was unchanged.');
+      return;
     }
 
     if (commandName === '/kick') {
       if (args.length !== 1 || !/^(x|o|all)$/i.test(args[0])) {
-        return respond('Usage: /kick x, /kick o, or /kick all.');
+        return;
       }
 
       const requestedTarget = args[0].toLowerCase();
@@ -1062,9 +1058,7 @@ io.on('connection', socket => {
       const target = requestedTarget
         ? room.players.find(player => player.symbol === requestedTarget.toUpperCase())
         : null;
-      if (!target) {
-        return respond(`There is no Player ${requestedTarget.toUpperCase()} in this room.`);
-      }
+      if (!target) return;
 
       const targetSocket = io.sockets.sockets.get(target.id);
       if (room.players.length === 2) {
@@ -1083,24 +1077,19 @@ io.on('connection', socket => {
 
       targetSocket?.emit('roomKicked', { reason: 'You were kicked from the room. Elo was not changed.' });
       targetSocket?.leave(roomCode);
-      if (!room.players.some(player => player.id === target.id)) {
-        emitCommandNotice(roomCode, actor, `Player ${target.symbol} was kicked. Elo was not changed.`);
-      }
-      return respond(target.id === socket.id
-        ? 'You left the room. Elo was not changed.'
-        : `Player ${target.symbol} was kicked. Elo was not changed.`);
+      return;
     }
 
     if (commandName === '/time') {
       if (args.length < 2 || !/^(x|o|all)$/i.test(args[0])) {
-        return respond('Usage: /time x|o|all set <seconds>, /time x|o|all reduce <seconds>, /time x|o|all add <seconds>, or /time x|o|all reset.');
+        return;
       }
 
       const target = args[0].toLowerCase();
       const action = args[1].toLowerCase();
       const validActions = ['set', 'reduce', 'add', 'reset'];
       if (!validActions.includes(action)) {
-        return respond('Usage: /time x|o|all set <seconds>, /time x|o|all reduce <seconds>, /time x|o|all add <seconds>, or /time x|o|all reset.');
+        return;
       }
       if (
         (action === 'reset' && args.length !== 2)
@@ -1111,9 +1100,7 @@ io.on('connection', socket => {
           || Number(args[2]) > Math.floor(Number.MAX_SAFE_INTEGER / 1000)
         ))
       ) {
-        return respond(action === 'reset'
-          ? 'Usage: /time x|o|all reset.'
-          : `Usage: /time x|o|all ${action} <non-negative whole seconds>.`);
+        return;
       }
       if (!activeGame()) return;
 
@@ -1124,7 +1111,7 @@ io.on('connection', socket => {
       if (action === 'add' && targets.some(symbol =>
         currentTimes[symbol] + changeMs > Number.MAX_SAFE_INTEGER
       )) {
-        return respond('The resulting game time is too large.');
+        return;
       }
 
       settleRoomClock(room);
@@ -1141,20 +1128,9 @@ io.on('connection', socket => {
       });
 
       startTimer(roomCode);
-      const targetLabel = target === 'all' ? 'both players' : `Player ${target.toUpperCase()}`;
-      const possessiveTarget = target === 'all' ? "both players'" : `${targetLabel}'s`;
-      const detail = action === 'reset'
-        ? `reset ${possessiveTarget} time to the room's game setting`
-        : action === 'set'
-          ? `set ${possessiveTarget} time to ${seconds} second${seconds === 1 ? '' : 's'}`
-          : action === 'reduce'
-            ? `reduced ${possessiveTarget} time by ${seconds} second${seconds === 1 ? '' : 's'}`
-            : `added ${seconds} second${seconds === 1 ? '' : 's'} to ${possessiveTarget} time`;
-      emitCommandNotice(roomCode, actor, `Admin ${detail}.`);
-      return respond(`Updated the time for ${targetLabel}.`);
+      return;
     }
 
-    respond('Unknown command. Available: /win, /lose, /undo, /swap, /kick, /time.');
   });
 
   socket.on('cancelWait', code => {
