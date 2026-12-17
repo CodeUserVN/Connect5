@@ -32,7 +32,11 @@ let signoutCountdownTimeout = null;
 let adminSearchTimeout = null;
 let adminSearchRequestId = 0;
 let adminAccounts = [];
+let adminAccountsPage = 1;
+let adminAccountsTotalPages = 1;
 let bannedPlayersRequestId = 0;
+let friendsRequestId = 0;
+let incomingFriendRequestCount = 0;
 
 function resetDeleteConfirmation() {
   $('deleteConfirmStep').style.display = 'none';
@@ -93,6 +97,12 @@ function closeBannedPlayersPanel() {
   $('bannedPlayersToggleBtn').setAttribute('aria-expanded', 'false');
 }
 
+function closeFriendsPanel() {
+  friendsRequestId++;
+  $('friendsPanel').style.display = 'none';
+  $('friendsToggleBtn').setAttribute('aria-expanded', 'false');
+}
+
 function renderAdminAccounts(accounts) {
   $('adminResults').replaceChildren();
 
@@ -118,16 +128,24 @@ function renderAdminAccounts(accounts) {
     const rating = document.createElement('div');
     rating.className = 'admin-account-rating';
     const points = document.createElement('span');
-    points.textContent = `${account.rating} Elo`;
-    const edit = document.createElement('button');
-    edit.type = 'button';
-    edit.textContent = '✏️';
-    edit.setAttribute('aria-label', `Edit Elo for @${account.username}`);
-    edit.addEventListener('click', () => beginAdminRatingEdit(account, rating));
+    points.className = 'admin-account-rating-value';
+    points.textContent = `(Elo: ${account.rating})`;
+    if (currentUser?.isAdmin) {
+      points.classList.add('admin-account-rating-editable');
+      points.setAttribute('role', 'button');
+      points.tabIndex = 0;
+      points.setAttribute('aria-label', `Edit Elo for @${account.username}`);
+      points.addEventListener('click', () => beginAdminRatingEdit(account, rating));
+      points.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          beginAdminRatingEdit(account, rating);
+        }
+      });
+    }
     const actions = document.createElement('div');
     actions.className = 'admin-account-actions';
-    actions.append(edit);
-    if (!account.isAdmin) {
+    if (currentUser?.isAdmin && !account.isAdmin) {
       const ban = document.createElement('button');
       ban.type = 'button';
       ban.textContent = account.banned ? 'Unban' : 'Ban';
@@ -138,11 +156,13 @@ function renderAdminAccounts(accounts) {
           account,
           actions,
           !account.banned,
-          () => renderAdminAccounts(adminAccounts),
-          edit
+          () => renderAdminAccounts(adminAccounts)
         );
       });
       actions.append(ban);
+    }
+    if (account.username.toLowerCase() !== currentUser?.username.toLowerCase()) {
+      appendFriendAction(actions, account);
     }
     rating.append(points, actions);
 
@@ -151,9 +171,214 @@ function renderAdminAccounts(accounts) {
   });
 }
 
-function beginAdminBanConfirmation(account, actions, banned, onCancel, leadingButton = null) {
+function appendFriendAction(actions, account) {
+  if (account.banned && account.friendStatus === 'none') return;
+
+  const action = {
+    none: { label: 'Add Friend', type: 'request' },
+    outgoing: { label: 'Cancel Request', type: 'cancel' },
+    incoming: { label: 'View Request', type: 'view' },
+    friends: { label: 'Unfriend', type: 'unfriend' }
+  }[account.friendStatus];
+  if (!action) return;
+
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = action.label;
+  button.addEventListener('click', () => {
+    if (action.type === 'view') {
+      openFriendsPanel();
+      return;
+    }
+    if (action.type === 'unfriend') {
+      beginUnfriendConfirmation(account, actions, () => renderAdminAccounts(adminAccounts));
+      return;
+    }
+    changeFriendship(account.id, action.type, button);
+  });
+  actions.append(button);
+}
+
+function renderFriendEntry(account, category) {
+  const row = document.createElement('div');
+  row.className = 'admin-account';
+  row.setAttribute('role', 'listitem');
+
+  const identity = document.createElement('div');
+  identity.className = 'admin-account-identity';
+  const displayName = document.createElement('strong');
+  displayName.textContent = account.displayName;
+  const username = document.createElement('span');
+  username.textContent = `@${account.username}`;
+  identity.append(displayName, username);
+
+  const rating = document.createElement('span');
+  rating.className = 'admin-account-rating-value';
+  rating.textContent = `(Elo: ${account.rating})`;
+
+  const actions = document.createElement('div');
+  actions.className = 'admin-account-actions';
+  const addActionButton = (label, action, className = '') => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    if (className) button.classList.add(className);
+    button.addEventListener('click', () => changeFriendship(account.id, action, button));
+    actions.append(button);
+  };
+
+  if (category === 'incoming') {
+    addActionButton('Accept', 'accept');
+    addActionButton('Decline', 'decline');
+  } else if (category === 'outgoing') {
+    addActionButton('Cancel Request', 'cancel');
+  } else {
+    const unfriend = document.createElement('button');
+    unfriend.type = 'button';
+    unfriend.textContent = 'Unfriend';
+    unfriend.addEventListener('click', () =>
+      beginUnfriendConfirmation(account, actions, loadFriends)
+    );
+    actions.append(unfriend);
+  }
+
+  const detail = document.createElement('div');
+  detail.className = 'admin-account-rating';
+  detail.append(rating, actions);
+  row.append(identity, detail);
+  const target = category === 'friend' ? $('friendResults') : $('friendRequestResults');
+  target.appendChild(row);
+}
+
+function renderFriends(result) {
+  $('friendRequestResults').replaceChildren();
+  $('friendResults').replaceChildren();
+  result.incomingRequests.forEach(account => renderFriendEntry(account, 'incoming'));
+  result.sentRequests.forEach(account => renderFriendEntry(account, 'outgoing'));
+  result.friends.forEach(account => renderFriendEntry(account, 'friend'));
+  if (!result.incomingRequests.length && !result.sentRequests.length) {
+    const emptyState = document.createElement('p');
+    emptyState.className = 'panel-empty-state';
+    emptyState.textContent = 'No friend requests.';
+    $('friendRequestResults').appendChild(emptyState);
+  }
+  if (!result.friends.length) {
+    const emptyState = document.createElement('p');
+    emptyState.className = 'panel-empty-state';
+    emptyState.textContent = 'No friends yet.';
+    $('friendResults').appendChild(emptyState);
+  }
+
+  $('friendRequestCount').innerText = result.incomingRequests.length + result.sentRequests.length;
+  $('friendCount').innerText = result.friends.length;
+  updateIncomingFriendRequestCount(result.incomingRequests.length);
+}
+
+function updateIncomingFriendRequestCount(incomingCount) {
+  incomingFriendRequestCount = incomingCount;
+  $('acceptAllFriendRequestsBtn').disabled = incomingCount === 0;
+  $('declineAllFriendRequestsBtn').disabled = incomingCount === 0;
+  $('friendRequestBadge').style.display = incomingCount ? 'block' : 'none';
+  $('friendsToggleBtn').setAttribute(
+    'aria-label',
+    incomingCount
+      ? `Friends, ${incomingCount} incoming friend request${incomingCount === 1 ? '' : 's'}`
+      : 'Friends'
+  );
+}
+
+async function loadFriends() {
+  const requestId = ++friendsRequestId;
+  try {
+    const response = await fetch('/api/friends');
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Could not load friends.');
+    if (requestId !== friendsRequestId) return;
+    renderFriends(result);
+  } catch (error) {
+    if (requestId !== friendsRequestId) return;
+    if ($('friendsPanel').style.display !== 'none') window.alert(error.message);
+    else console.error('Could not load friends:', error);
+  }
+}
+
+function openFriendsPanel() {
+  closeAdminPanel();
+  closeBannedPlayersPanel();
+  $('friendsPanel').style.display = 'block';
+  $('friendsToggleBtn').setAttribute('aria-expanded', 'true');
+  loadFriends();
+}
+
+async function changeFriendship(userId, action, button) {
+  const endpoint = {
+    request: { path: '/request', method: 'POST' },
+    cancel: { path: '/request', method: 'DELETE' },
+    accept: { path: '/accept', method: 'POST' },
+    decline: { path: '/decline', method: 'POST' },
+    unfriend: { path: '', method: 'DELETE' }
+  }[action];
+  button.disabled = true;
+  try {
+    const response = await fetch(
+      `/api/friends/${encodeURIComponent(userId)}${endpoint.path}`,
+      { method: endpoint.method }
+    );
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Could not update friend status.');
+
+    if ($('adminPanel').style.display !== 'none') {
+      searchAdminAccounts(adminAccountsPage);
+    }
+    if ($('friendsPanel').style.display !== 'none') {
+      await loadFriends();
+    }
+  } catch (error) {
+    window.alert(error.message);
+    button.disabled = false;
+  }
+}
+
+async function updateAllFriendRequests(action) {
+  const buttons = [
+    $('acceptAllFriendRequestsBtn'),
+    $('declineAllFriendRequestsBtn')
+  ];
+  buttons.forEach(button => { button.disabled = true; });
+
+  try {
+    const response = await fetch('/api/friends/requests/bulk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action })
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Could not update friend requests.');
+
+    updateIncomingFriendRequestCount(
+      Math.max(0, incomingFriendRequestCount - result.updated)
+    );
+    await loadFriends();
+  } catch (error) {
+    window.alert(error.message);
+    buttons.forEach(button => {
+      button.disabled = incomingFriendRequestCount === 0;
+    });
+  }
+}
+
+function updateAdminPagination(page, totalPages) {
+  adminAccountsPage = page;
+  adminAccountsTotalPages = totalPages;
+  $('adminPagination').style.display = totalPages > 1 ? 'flex' : 'none';
+  $('adminPageLabel').textContent = `Page ${page} of ${totalPages}`;
+  $('adminPreviousPageBtn').disabled = page <= 1;
+  $('adminNextPageBtn').disabled = page >= totalPages;
+}
+
+function beginAdminBanConfirmation(account, actions, banned, onCancel) {
   const prompt = document.createElement('span');
-  prompt.textContent = `${banned ? 'Ban' : 'Unban'} @${account.username}?`;
+  prompt.textContent = 'Sure?';
 
   const confirm = document.createElement('button');
   confirm.type = 'button';
@@ -164,10 +389,30 @@ function beginAdminBanConfirmation(account, actions, banned, onCancel, leadingBu
 
   const cancel = document.createElement('button');
   cancel.type = 'button';
-  cancel.textContent = 'Cancel';
+  cancel.textContent = 'No';
   cancel.addEventListener('click', onCancel);
 
-  actions.replaceChildren(...(leadingButton ? [leadingButton] : []), prompt, confirm, cancel);
+  actions.replaceChildren(prompt, confirm, cancel);
+  confirm.focus();
+}
+
+function beginUnfriendConfirmation(account, actions, onCancel) {
+  const prompt = document.createElement('span');
+  prompt.textContent = 'Sure?';
+
+  const confirm = document.createElement('button');
+  confirm.type = 'button';
+  confirm.textContent = 'Yes';
+  confirm.classList.add('danger-btn');
+  confirm.setAttribute('aria-label', `Confirm unfriend for @${account.username}`);
+  confirm.addEventListener('click', () => changeFriendship(account.id, 'unfriend', confirm));
+
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = 'No';
+  cancel.addEventListener('click', onCancel);
+
+  actions.replaceChildren(prompt, confirm, cancel);
   confirm.focus();
 }
 
@@ -219,7 +464,8 @@ async function loadBannedPlayers() {
   } catch (error) {
     if (requestId !== bannedPlayersRequestId) return;
     renderBannedPlayers([]);
-    $('bannedPlayersMessage').innerText = error.message;
+    $('bannedPlayersMessage').innerText = '';
+    window.alert(error.message);
   }
 }
 
@@ -255,7 +501,7 @@ async function saveAdminRating(account, input, saveButton, cancelButton) {
     || rating < 0
     || rating > 10000
   ) {
-    $('adminMessage').innerText = 'Elo must be from 0 to 10000, with at most one decimal place.';
+    window.alert('Elo must be from 0 to 10000, with at most one decimal place.');
     input.focus();
     return;
   }
@@ -277,9 +523,8 @@ async function saveAdminRating(account, input, saveButton, cancelButton) {
       $('accountRating').innerText = result.user.rating;
     }
     renderAdminAccounts(adminAccounts);
-    $('adminMessage').innerText = `Elo updated for @${account.username}.`;
   } catch (error) {
-    $('adminMessage').innerText = error.message;
+    window.alert(error.message);
     saveButton.disabled = false;
     cancelButton.disabled = false;
   }
@@ -301,46 +546,43 @@ async function changeAdminBan(account, banned, button) {
       candidate.id === account.id ? { ...candidate, ...result.user } : candidate
     );
     renderAdminAccounts(adminAccounts);
-    $('adminMessage').innerText = `${banned ? 'Banned' : 'Unbanned'} @${account.username}.`;
     if ($('bannedPlayersPanel').style.display !== 'none') {
       await loadBannedPlayers();
     }
   } catch (error) {
-    $('adminMessage').innerText = error.message;
-    $('bannedPlayersMessage').innerText = error.message;
+    window.alert(error.message);
     button.disabled = false;
   }
 }
 
-function searchAdminAccounts() {
+function searchAdminAccounts(page = 1) {
   clearTimeout(adminSearchTimeout);
   const requestId = ++adminSearchRequestId;
   const query = $('adminSearch').value.trim().replace(/^@/, '');
-  if (!query) {
-    adminAccounts = [];
-    renderAdminAccounts(adminAccounts);
-    $('adminMessage').innerText = 'Search by username to modify accounts.';
-    return;
-  }
-
   $('adminMessage').innerText = 'Searching...';
   adminSearchTimeout = setTimeout(async () => {
     try {
-      const response = await fetch(`/api/admin/users?search=${encodeURIComponent(query)}`);
+      const params = new URLSearchParams({ search: query, page: String(page) });
+      const response = await fetch(`/api/accounts?${params}`);
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Could not search accounts.');
       if (requestId !== adminSearchRequestId) return;
 
       adminAccounts = result.users;
       renderAdminAccounts(adminAccounts);
-      $('adminMessage').innerText = adminAccounts.length
-        ? `${adminAccounts.length} account${adminAccounts.length === 1 ? '' : 's'} found.`
+      updateAdminPagination(result.page, result.totalPages);
+      $('adminMessage').innerText = result.totalUsers
+        ? query
+          ? `${result.totalUsers} account${result.totalUsers === 1 ? '' : 's'} found.`
+          : `${result.totalUsers} account${result.totalUsers === 1 ? '' : 's'} shown alphabetically.`
         : 'No accounts found.';
     } catch (error) {
       if (requestId !== adminSearchRequestId) return;
       adminAccounts = [];
       renderAdminAccounts(adminAccounts);
-      $('adminMessage').innerText = error.message;
+      updateAdminPagination(1, 1);
+      $('adminMessage').innerText = '';
+      window.alert(error.message);
     }
   }, 200);
 }
@@ -388,18 +630,26 @@ function updateAccount(user) {
   $('accountProfile').style.display = user ? 'flex' : 'none';
   $('accountSettingsSection').style.display = user ? 'block' : 'none';
   $('settingsAccountHint').style.display = user ? 'none' : 'block';
-  $('adminControls').style.display = user?.isAdmin ? 'flex' : 'none';
-  if (!user?.isAdmin) {
+  $('adminControls').style.display = user ? 'flex' : 'none';
+  $('adminToggleBtn').innerText = user?.isAdmin ? 'Admin Panel' : 'Accounts';
+  $('adminPanelTitle').innerText = user?.isAdmin ? 'Admin' : 'Accounts';
+  $('adminPanel').setAttribute('aria-label', user?.isAdmin ? 'Admin panel' : 'Accounts');
+  $('adminCloseBtn').setAttribute('aria-label', user?.isAdmin ? 'Close admin panel' : 'Close accounts');
+  $('bannedPlayersToggleBtn').style.display = user?.isAdmin ? 'inline-block' : 'none';
+  if (!user) {
     closeAdminPanel();
     closeBannedPlayersPanel();
+    closeFriendsPanel();
   }
   $('authForms').style.display = 'none';
   $('accountDisplayName').innerText = user?.displayName || '';
   $('accountUsername').innerText = user ? `@${user.username}` : '';
   $('accountRating').innerText = user?.rating ?? 1400;
   $('authMessage').innerText = '';
+  updateIncomingFriendRequestCount(0);
   if (user) {
     fillProfileForm(user);
+    loadFriends();
   } else {
     $('profileDisplayName').value = '';
     $('profileUsername').value = '';
@@ -455,9 +705,20 @@ $('adminToggleBtn').addEventListener('click', event => {
     return;
   }
   closeBannedPlayersPanel();
+  closeFriendsPanel();
   $('adminPanel').style.display = 'block';
   $('adminToggleBtn').setAttribute('aria-expanded', 'true');
   $('adminSearch').focus();
+  searchAdminAccounts(1);
+});
+$('friendsToggleBtn').addEventListener('click', event => {
+  outsideClickStartTarget = null;
+  event.stopPropagation();
+  if ($('friendsPanel').style.display !== 'none') {
+    closeFriendsPanel();
+    return;
+  }
+  openFriendsPanel();
 });
 $('bannedPlayersToggleBtn').addEventListener('click', event => {
   outsideClickStartTarget = null;
@@ -468,6 +729,7 @@ $('bannedPlayersToggleBtn').addEventListener('click', event => {
     return;
   }
   closeAdminPanel();
+  closeFriendsPanel();
   $('bannedPlayersPanel').style.display = 'block';
   $('bannedPlayersToggleBtn').setAttribute('aria-expanded', 'true');
   loadBannedPlayers();
@@ -476,13 +738,26 @@ $('adminPanel').addEventListener('click', event => {
   outsideClickStartTarget = null;
   event.stopPropagation();
 });
+$('friendsPanel').addEventListener('click', event => {
+  outsideClickStartTarget = null;
+  event.stopPropagation();
+});
 $('bannedPlayersPanel').addEventListener('click', event => {
   outsideClickStartTarget = null;
   event.stopPropagation();
 });
 $('adminCloseBtn').addEventListener('click', closeAdminPanel);
+$('friendsCloseBtn').addEventListener('click', closeFriendsPanel);
 $('bannedPlayersCloseBtn').addEventListener('click', closeBannedPlayersPanel);
-$('adminSearch').addEventListener('input', searchAdminAccounts);
+$('acceptAllFriendRequestsBtn').addEventListener('click', () => updateAllFriendRequests('accept'));
+$('declineAllFriendRequestsBtn').addEventListener('click', () => updateAllFriendRequests('decline'));
+$('adminSearch').addEventListener('input', () => searchAdminAccounts(1));
+$('adminPreviousPageBtn').addEventListener('click', () => {
+  if (adminAccountsPage > 1) searchAdminAccounts(adminAccountsPage - 1);
+});
+$('adminNextPageBtn').addEventListener('click', () => {
+  if (adminAccountsPage < adminAccountsTotalPages) searchAdminAccounts(adminAccountsPage + 1);
+});
 $('deleteAccountBtn').addEventListener('click', () => {
   resetDeleteConfirmation();
   $('deleteConfirmStep').style.display = 'block';
@@ -538,8 +813,7 @@ $('deleteCredentialsForm').addEventListener('submit', async event => {
     updateAccount(null);
     $('settingsMenu').style.display = 'block';
     $('settingsBtn').setAttribute('aria-expanded', 'true');
-    $('settingsAccountHint').innerText = result.warning
-      || 'Account deleted. Its username is available again.';
+    $('settingsAccountHint').innerText = result.warning || 'Sign in to customize your account.';
     socket.disconnect();
     socket.connect();
   } catch (error) {
@@ -651,6 +925,12 @@ document.addEventListener('click', event => {
     && isOutside('#adminPanel', '#adminControls')
   ) {
     closeAdminPanel();
+  }
+  if (
+    $('friendsPanel').style.display !== 'none'
+    && isOutside('#friendsPanel', '#adminControls')
+  ) {
+    closeFriendsPanel();
   }
   if (
     $('bannedPlayersPanel').style.display !== 'none'
@@ -1346,6 +1626,10 @@ function respondDraw(accepted) {
     });
   }
 }
+
+socket.on('friendRequestUpdate', () => {
+  if (currentUser) loadFriends();
+});
 
 socket.on('roomCodeGenerated', code => {
   currentRoom = code;
