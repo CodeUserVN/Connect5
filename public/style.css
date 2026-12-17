@@ -197,14 +197,26 @@ body {
   display: flex;
   gap: 8px;
 }
-
+#friendsToggleBtn { position: relative; }
+.friend-request-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--bg);
+  border-radius: 50%;
+  background: #e11d48;
+  pointer-events: none;
+}
 #adminPanel,
+#friendsPanel,
 #bannedPlayersPanel {
   position: fixed;
   top: 64px;
   left: 16px;
   z-index: 12;
-  width: min(420px, calc(100vw - 32px));
+  width: min(520px, calc(100vw - 32px));
   max-height: calc(100vh - 80px);
   overflow-y: auto;
   box-sizing: border-box;
@@ -217,6 +229,7 @@ body {
 
 body.ping-visible #adminControls,
 body.ping-visible #adminPanel,
+body.ping-visible #friendsPanel,
 body.ping-visible #bannedPlayersPanel {
   left: 205px;
 }
@@ -231,10 +244,26 @@ body.ping-visible #bannedPlayersPanel {
 .admin-panel-heading button { padding: 4px 9px; }
 .admin-search-label { display: block; margin-bottom: 6px; font-size: 13px; }
 #adminSearch { width: 100%; box-sizing: border-box; }
-#adminMessage { margin: 10px 0; font-size: 13px; }
-#adminResults,
-#bannedPlayersResults { display: flex; flex-direction: column; gap: 8px; }
+#adminMessage,
 #bannedPlayersMessage { margin: 10px 0; font-size: 13px; }
+#adminResults,
+#friendRequestResults,
+#friendResults,
+#bannedPlayersResults { display: flex; flex-direction: column; gap: 8px; }
+.panel-empty-state { margin: 4px 0; font-size: 13px; }
+.friend-request-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 14px 0 8px;
+}
+.friend-request-heading .friends-section-heading { margin: 0; }
+.friend-request-bulk-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.friend-request-bulk-actions button { padding: 5px 8px; font-size: 12px; }
+.friends-section-heading { margin: 14px 0 8px; font-size: 14px; }
+.admin-pagination { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 12px; }
+.admin-pagination button { padding: 6px 9px; }
 .admin-account {
   display: flex;
   align-items: center;
@@ -252,7 +281,10 @@ body.ping-visible #bannedPlayersPanel {
 .admin-account-rating input { width: 82px; padding: 6px; }
 .admin-account-rating button { padding: 6px 9px; }
 .admin-account-actions button { padding: 6px 9px; }
-.admin-account-banned { color: var(--x); font-size: 12px; }
+.admin-account-banned { margin-left: 6px; color: var(--x); font-size: 12px; }
+.admin-account-rating-value { border-radius: 4px; }
+.admin-account-rating-editable { cursor: pointer; }
+.admin-account-rating-editable:hover { text-decoration: underline; }
 
 .ping-row { justify-content: space-between; gap: 12px; }
 .ping-label, .timer-label { opacity: 0.75; font-size: 12px; }
