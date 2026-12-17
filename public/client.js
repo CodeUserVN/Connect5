@@ -37,6 +37,7 @@ let adminAccountsTotalPages = 1;
 let bannedPlayersRequestId = 0;
 let friendsRequestId = 0;
 let incomingFriendRequestCount = 0;
+let roomInvitations = [];
 
 function resetDeleteConfirmation() {
   $('deleteConfirmStep').style.display = 'none';
@@ -101,6 +102,11 @@ function closeFriendsPanel() {
   friendsRequestId++;
   $('friendsPanel').style.display = 'none';
   $('friendsToggleBtn').setAttribute('aria-expanded', 'false');
+}
+
+function closeInvitationPanel() {
+  $('invitationPanel').style.display = 'none';
+  $('invitationToggleBtn').setAttribute('aria-expanded', 'false');
 }
 
 function renderAdminAccounts(accounts) {
@@ -185,6 +191,8 @@ function appendFriendAction(actions, account) {
   const button = document.createElement('button');
   button.type = 'button';
   button.textContent = action.label;
+  if (action.type === 'request') button.classList.add('accept-btn');
+  if (action.type === 'unfriend') button.classList.add('danger-btn');
   button.addEventListener('click', () => {
     if (action.type === 'view') {
       openFriendsPanel();
@@ -228,14 +236,34 @@ function renderFriendEntry(account, category) {
   };
 
   if (category === 'incoming') {
-    addActionButton('Accept', 'accept');
-    addActionButton('Decline', 'decline');
+    addActionButton('Accept', 'accept', 'accept-btn');
+    addActionButton('Decline', 'decline', 'danger-btn');
   } else if (category === 'outgoing') {
     addActionButton('Cancel Request', 'cancel');
   } else {
+    if (currentMode === 'online' && currentRoom && mySymbol && !onlineGameEnded) {
+      const invite = document.createElement('button');
+      invite.type = 'button';
+      invite.textContent = 'Invite';
+      invite.classList.add('invite-btn');
+      invite.addEventListener('click', () => {
+        invite.disabled = true;
+        socket.emit('inviteFriend', { friendId: account.id, roomCode: currentRoom }, result => {
+          if (!result?.ok) {
+            window.alert(result?.error || 'Could not send the room invitation.');
+            invite.disabled = false;
+            return;
+          }
+          invite.textContent = 'Invited';
+        });
+      });
+      actions.append(invite);
+    }
+
     const unfriend = document.createElement('button');
     unfriend.type = 'button';
     unfriend.textContent = 'Unfriend';
+    unfriend.classList.add('danger-btn');
     unfriend.addEventListener('click', () =>
       beginUnfriendConfirmation(account, actions, loadFriends)
     );
@@ -302,9 +330,64 @@ async function loadFriends() {
   }
 }
 
+function renderInvitations(invitations) {
+  roomInvitations = Array.isArray(invitations) ? invitations : [];
+  $('invitationBadge').style.display = roomInvitations.length ? 'block' : 'none';
+  $('invitationToggleBtn').setAttribute(
+    'aria-label',
+    roomInvitations.length
+      ? `Invitations, ${roomInvitations.length} pending`
+      : 'Invitations'
+  );
+  $('invitationResults').replaceChildren();
+  if (!roomInvitations.length) {
+    const emptyState = document.createElement('p');
+    emptyState.className = 'panel-empty-state';
+    emptyState.textContent = 'No room invitations.';
+    $('invitationResults').appendChild(emptyState);
+  }
+
+  roomInvitations.forEach(invitation => {
+    const row = document.createElement('div');
+    row.className = 'admin-account';
+    row.setAttribute('role', 'listitem');
+
+    const identity = document.createElement('div');
+    identity.className = 'admin-account-identity';
+    const sender = document.createElement('strong');
+    sender.textContent = invitation.senderDisplayName;
+    const room = document.createElement('span');
+    room.textContent = `@${invitation.senderUsername} · Room ${invitation.roomCode}`;
+    identity.append(sender, room);
+
+    const join = document.createElement('button');
+    join.type = 'button';
+    join.textContent = 'Join';
+    join.addEventListener('click', () => {
+      if (currentMode === 'online' && currentRoom) {
+        window.alert('Leave your current room before joining an invitation.');
+        return;
+      }
+      if (currentMode !== 'online') setMode('online');
+      $('roomInput').value = invitation.roomCode;
+      updateGameTimeSetting();
+      joinOnline();
+      closeInvitationPanel();
+    });
+
+    row.append(identity, join);
+    $('invitationResults').appendChild(row);
+  });
+}
+
+function requestRoomInvitations() {
+  socket.emit('requestInvitations');
+}
+
 function openFriendsPanel() {
   closeAdminPanel();
   closeBannedPlayersPanel();
+  closeInvitationPanel();
   $('friendsPanel').style.display = 'block';
   $('friendsToggleBtn').setAttribute('aria-expanded', 'true');
   loadFriends();
@@ -631,6 +714,7 @@ function updateAccount(user) {
   $('accountSettingsSection').style.display = user ? 'block' : 'none';
   $('settingsAccountHint').style.display = user ? 'none' : 'block';
   $('adminControls').style.display = user ? 'flex' : 'none';
+  $('invitationToggleBtn').style.display = user ? 'inline-block' : 'none';
   $('adminToggleBtn').innerText = user?.isAdmin ? 'Admin Panel' : 'Accounts';
   $('adminPanelTitle').innerText = user?.isAdmin ? 'Admin' : 'Accounts';
   $('adminPanel').setAttribute('aria-label', user?.isAdmin ? 'Admin panel' : 'Accounts');
@@ -640,6 +724,8 @@ function updateAccount(user) {
     closeAdminPanel();
     closeBannedPlayersPanel();
     closeFriendsPanel();
+    closeInvitationPanel();
+    renderInvitations([]);
   }
   $('authForms').style.display = 'none';
   $('accountDisplayName').innerText = user?.displayName || '';
@@ -650,6 +736,7 @@ function updateAccount(user) {
   if (user) {
     fillProfileForm(user);
     loadFriends();
+    requestRoomInvitations();
   } else {
     $('profileDisplayName').value = '';
     $('profileUsername').value = '';
@@ -706,6 +793,7 @@ $('adminToggleBtn').addEventListener('click', event => {
   }
   closeBannedPlayersPanel();
   closeFriendsPanel();
+  closeInvitationPanel();
   $('adminPanel').style.display = 'block';
   $('adminToggleBtn').setAttribute('aria-expanded', 'true');
   $('adminSearch').focus();
@@ -720,6 +808,21 @@ $('friendsToggleBtn').addEventListener('click', event => {
   }
   openFriendsPanel();
 });
+$('invitationToggleBtn').addEventListener('click', event => {
+  outsideClickStartTarget = null;
+  event.stopPropagation();
+  const opening = $('invitationPanel').style.display === 'none';
+  if (!opening) {
+    closeInvitationPanel();
+    return;
+  }
+  closeAdminPanel();
+  closeFriendsPanel();
+  closeBannedPlayersPanel();
+  $('invitationPanel').style.display = 'block';
+  $('invitationToggleBtn').setAttribute('aria-expanded', 'true');
+  requestRoomInvitations();
+});
 $('bannedPlayersToggleBtn').addEventListener('click', event => {
   outsideClickStartTarget = null;
   event.stopPropagation();
@@ -730,6 +833,7 @@ $('bannedPlayersToggleBtn').addEventListener('click', event => {
   }
   closeAdminPanel();
   closeFriendsPanel();
+  closeInvitationPanel();
   $('bannedPlayersPanel').style.display = 'block';
   $('bannedPlayersToggleBtn').setAttribute('aria-expanded', 'true');
   loadBannedPlayers();
@@ -742,12 +846,17 @@ $('friendsPanel').addEventListener('click', event => {
   outsideClickStartTarget = null;
   event.stopPropagation();
 });
+$('invitationPanel').addEventListener('click', event => {
+  outsideClickStartTarget = null;
+  event.stopPropagation();
+});
 $('bannedPlayersPanel').addEventListener('click', event => {
   outsideClickStartTarget = null;
   event.stopPropagation();
 });
 $('adminCloseBtn').addEventListener('click', closeAdminPanel);
 $('friendsCloseBtn').addEventListener('click', closeFriendsPanel);
+$('invitationCloseBtn').addEventListener('click', closeInvitationPanel);
 $('bannedPlayersCloseBtn').addEventListener('click', closeBannedPlayersPanel);
 $('acceptAllFriendRequestsBtn').addEventListener('click', () => updateAllFriendRequests('accept'));
 $('declineAllFriendRequestsBtn').addEventListener('click', () => updateAllFriendRequests('decline'));
@@ -933,6 +1042,12 @@ document.addEventListener('click', event => {
     closeFriendsPanel();
   }
   if (
+    $('invitationPanel').style.display !== 'none'
+    && isOutside('#invitationPanel', '#adminControls')
+  ) {
+    closeInvitationPanel();
+  }
+  if (
     $('bannedPlayersPanel').style.display !== 'none'
     && isOutside('#bannedPlayersPanel', '#adminControls')
   ) {
@@ -1015,6 +1130,7 @@ $('chatForm').addEventListener('submit', event => {
 
 function backToMenu() {
   resetReplayUI();
+  const wasInRoom = currentMode === 'online' && Boolean(currentRoom);
   if (currentMode === 'online' && currentRoom) {
     socket.emit('cancelWait', currentRoom);
   }
@@ -1040,6 +1156,7 @@ function backToMenu() {
   $('waitScreen').style.display = 'none';
   $('spectatePrompt').style.display = 'none';
   $('status').innerText = 'Select a game mode';
+  if (wasInRoom && $('friendsPanel').style.display !== 'none') loadFriends();
 }
 
 function startLocalGame() {
@@ -1573,6 +1690,7 @@ function confirmSpectate(accepted) {
 }
 
 function cancelWait() {
+  const wasInRoom = Boolean(currentRoom);
   if (currentRoom) socket.emit('cancelWait', currentRoom);
 
   currentRoom = mySymbol = '';
@@ -1587,6 +1705,7 @@ function cancelWait() {
   $('status').innerText = 'Enter a room code or click Join Online Game to create one';
   $('myPing').innerText = $('oppPing').innerText = '--';
   $('spectatorCount').innerText = '0';
+  if (wasInRoom && $('friendsPanel').style.display !== 'none') loadFriends();
 }
 
 function askResign() {
@@ -1631,6 +1750,9 @@ socket.on('friendRequestUpdate', () => {
   if (currentUser) loadFriends();
 });
 
+socket.on('invitationList', renderInvitations);
+socket.on('invitationUpdate', renderInvitations);
+
 socket.on('roomCodeGenerated', code => {
   currentRoom = code;
   $('roomInput').value = code;
@@ -1655,6 +1777,7 @@ socket.on('playerAssigned', ({ symbol, roomCode }) => {
   mySymbol = symbol || '';
   $('matchActions').style.display = mySymbol ? 'flex' : 'none';
   renderClock();
+  if (currentUser && $('friendsPanel').style.display !== 'none') loadFriends();
 });
 
 socket.on('playerNameUpdate', ({ symbol, displayName }) => {
@@ -1799,6 +1922,7 @@ socket.on('gameOver', ({
   $('gameChat').style.display = 'flex';
   resetReplayUI();
   onlineGameEnded = true;
+  if ($('friendsPanel').style.display !== 'none') loadFriends();
   localDeadline = activeTurnSymbol = turnDurationMs = null;
   onlineLastMove = lastMove || onlineLastMove;
   onlineWinningCells = winningCells || [];
