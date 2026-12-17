@@ -116,17 +116,41 @@
   </div>
   <div id="adminControls" style="display:none;">
     <button id="adminToggleBtn" type="button" aria-expanded="false" aria-controls="adminPanel">Admin Panel</button>
+    <button id="friendsToggleBtn" type="button" aria-label="Friends" aria-expanded="false" aria-controls="friendsPanel">
+      Friends<span id="friendRequestBadge" class="friend-request-badge" aria-hidden="true" style="display:none;"></span>
+    </button>
     <button id="bannedPlayersToggleBtn" type="button" aria-expanded="false" aria-controls="bannedPlayersPanel">Banned Accounts</button>
   </div>
   <section id="adminPanel" aria-label="Admin panel" style="display:none;">
     <div class="admin-panel-heading">
-      <h2>Admin</h2>
+      <h2 id="adminPanelTitle">Admin</h2>
       <button id="adminCloseBtn" type="button" aria-label="Close admin panel">×</button>
     </div>
     <label class="admin-search-label" for="adminSearch">Search accounts</label>
     <input id="adminSearch" type="search" maxlength="20" placeholder="Username" autocomplete="off" />
-    <p id="adminMessage" role="status">Search by username to modify accounts.</p>
+    <p id="adminMessage" role="status">All accounts are shown alphabetically.</p>
     <div id="adminResults" role="list"></div>
+    <div id="adminPagination" class="admin-pagination" style="display:none;">
+      <button id="adminPreviousPageBtn" type="button" aria-label="Previous page">Previous</button>
+      <span id="adminPageLabel" aria-live="polite"></span>
+      <button id="adminNextPageBtn" type="button" aria-label="Next page">Next</button>
+    </div>
+  </section>
+  <section id="friendsPanel" aria-label="Friends" style="display:none;">
+    <div class="admin-panel-heading">
+      <h2>Friends</h2>
+      <button id="friendsCloseBtn" type="button" aria-label="Close friends">×</button>
+    </div>
+    <div class="friend-request-heading">
+      <h3 class="friends-section-heading">Friend Requests (<span id="friendRequestCount">0</span>)</h3>
+      <div class="friend-request-bulk-actions" aria-label="Friend request actions">
+        <button id="acceptAllFriendRequestsBtn" class="accept-btn" type="button" disabled>Accept all</button>
+        <button id="declineAllFriendRequestsBtn" class="danger-btn" type="button" disabled>Decline all</button>
+      </div>
+    </div>
+    <div id="friendRequestResults" role="list"></div>
+    <h3 class="friends-section-heading">Friends (<span id="friendCount">0</span>)</h3>
+    <div id="friendResults" role="list"></div>
   </section>
   <section id="bannedPlayersPanel" aria-label="Banned Accounts" style="display:none;">
     <div class="admin-panel-heading">
