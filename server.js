@@ -17,9 +17,11 @@ const DATA_DIR = process.env.DATA_DIR
   : path.join(__dirname, 'data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
+const FRIENDSHIPS_FILE = path.join(DATA_DIR, 'friendships.json');
 const SESSION_COOKIE = 'c5_session';
 const STARTING_RATING = 1400;
 const MAX_ADMIN_RATING = 10000;
+const ADMIN_USERS_PAGE_SIZE = 10;
 const ADMIN_USERNAMES = new Set(
   (process.env.ADMIN_USERNAMES || '')
     .split(',')
@@ -31,6 +33,7 @@ const SESSION_LIFETIME_MS = SESSION_MAX_AGE_SECONDS * 1000;
 const USERNAME_CHANGE_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
 const users = new Map();
 const sessions = new Map();
+const friendships = new Map();
 const pool = process.env.DATABASE_URL
   ? new Pool({ connectionString: process.env.DATABASE_URL })
   : null;
@@ -54,12 +57,43 @@ const DEFAULT_MOVE_TIME_SECONDS = 0;
 const MAX_MOVE_TIME_SECONDS = 20;
 const rooms = {};
 
+function friendshipKey(firstUserId, secondUserId) {
+  return [firstUserId, secondUserId].sort().join(':');
+}
+
+function makeFriendship(firstUserId, secondUserId, requesterId, status) {
+  const [userAId, userBId] = [firstUserId, secondUserId].sort();
+  return { userAId, userBId, requesterId, status };
+}
+
 async function initializeStorage() {
   if (!pool) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     if (fs.existsSync(USERS_FILE)) {
       for (const user of JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'))) {
         users.set(user.id, user);
+      }
+    }
+    if (fs.existsSync(FRIENDSHIPS_FILE)) {
+      for (const friendship of JSON.parse(fs.readFileSync(FRIENDSHIPS_FILE, 'utf8'))) {
+        if (
+          friendship &&
+          users.has(friendship.userAId) &&
+          users.has(friendship.userBId) &&
+          friendship.userAId !== friendship.userBId &&
+          (friendship.status === 'pending' || friendship.status === 'accepted') &&
+          (friendship.requesterId === friendship.userAId || friendship.requesterId === friendship.userBId)
+        ) {
+          friendships.set(
+            friendshipKey(friendship.userAId, friendship.userBId),
+            makeFriendship(
+              friendship.userAId,
+              friendship.userBId,
+              friendship.requesterId,
+              friendship.status
+            )
+          );
+        }
       }
     }
     if (fs.existsSync(SESSIONS_FILE)) {
@@ -99,11 +133,23 @@ async function initializeStorage() {
       expires_at BIGINT NOT NULL
     )
   `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS c5_friendships (
+      user_a_id TEXT NOT NULL REFERENCES c5_users(id) ON DELETE CASCADE,
+      user_b_id TEXT NOT NULL REFERENCES c5_users(id) ON DELETE CASCADE,
+      requester_id TEXT NOT NULL REFERENCES c5_users(id) ON DELETE CASCADE,
+      status TEXT NOT NULL CHECK (status IN ('pending', 'accepted')),
+      PRIMARY KEY (user_a_id, user_b_id),
+      CHECK (user_a_id <> user_b_id),
+      CHECK (requester_id = user_a_id OR requester_id = user_b_id)
+    )
+  `);
   await pool.query('DELETE FROM c5_sessions WHERE expires_at <= $1', [Date.now()]);
 
-  const [userResult, sessionResult] = await Promise.all([
+  const [userResult, sessionResult, friendshipResult] = await Promise.all([
     pool.query('SELECT * FROM c5_users'),
-    pool.query('SELECT token, user_id, expires_at FROM c5_sessions')
+    pool.query('SELECT token, user_id, expires_at FROM c5_sessions'),
+    pool.query('SELECT user_a_id, user_b_id, requester_id, status FROM c5_friendships')
   ]);
   for (const row of userResult.rows) {
     users.set(row.id, {
@@ -123,6 +169,12 @@ async function initializeStorage() {
       userId: row.user_id,
       expiresAt: Number(row.expires_at)
     });
+  }
+  for (const row of friendshipResult.rows) {
+    friendships.set(
+      friendshipKey(row.user_a_id, row.user_b_id),
+      makeFriendship(row.user_a_id, row.user_b_id, row.requester_id, row.status)
+    );
   }
 }
 
@@ -191,6 +243,106 @@ async function saveSessions() {
   const temporaryFile = `${SESSIONS_FILE}.tmp`;
   fs.writeFileSync(temporaryFile, JSON.stringify(Array.from(sessions.entries()), null, 2));
   fs.renameSync(temporaryFile, SESSIONS_FILE);
+}
+
+async function saveFriendships() {
+  if (pool) {
+    throw new Error('Friendships must be saved individually when using PostgreSQL.');
+  }
+  const temporaryFile = `${FRIENDSHIPS_FILE}.tmp`;
+  fs.writeFileSync(temporaryFile, JSON.stringify(Array.from(friendships.values()), null, 2));
+  fs.renameSync(temporaryFile, FRIENDSHIPS_FILE);
+}
+
+async function updateFriendships(upserts = [], removals = []) {
+  if (!upserts.length && !removals.length) return;
+
+  if (pool) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      for (const friendship of upserts) {
+        await client.query(`
+          INSERT INTO c5_friendships (user_a_id, user_b_id, requester_id, status)
+          VALUES ($1, $2, $3, $4)
+          ON CONFLICT (user_a_id, user_b_id) DO UPDATE SET
+            requester_id = EXCLUDED.requester_id,
+            status = EXCLUDED.status
+        `, [friendship.userAId, friendship.userBId, friendship.requesterId, friendship.status]);
+      }
+      for (const friendship of removals) {
+        await client.query(
+          'DELETE FROM c5_friendships WHERE user_a_id = $1 AND user_b_id = $2',
+          [friendship.userAId, friendship.userBId]
+        );
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+    upserts.forEach(friendship =>
+      friendships.set(friendshipKey(friendship.userAId, friendship.userBId), friendship)
+    );
+    removals.forEach(friendship =>
+      friendships.delete(friendshipKey(friendship.userAId, friendship.userBId))
+    );
+    return;
+  }
+
+  const keys = new Set(
+    [...upserts, ...removals].map(friendship =>
+      friendshipKey(friendship.userAId, friendship.userBId)
+    )
+  );
+  const previous = new Map(Array.from(keys, key => [key, friendships.get(key)]));
+  upserts.forEach(friendship =>
+    friendships.set(friendshipKey(friendship.userAId, friendship.userBId), friendship)
+  );
+  removals.forEach(friendship =>
+    friendships.delete(friendshipKey(friendship.userAId, friendship.userBId))
+  );
+  try {
+    await saveFriendships();
+  } catch (error) {
+    previous.forEach((friendship, key) => {
+      if (friendship) friendships.set(key, friendship);
+      else friendships.delete(key);
+    });
+    throw error;
+  }
+}
+
+async function setFriendship(friendship) {
+  await updateFriendships([friendship]);
+}
+
+async function removeFriendship(friendship) {
+  await updateFriendships([], [friendship]);
+}
+
+async function removeFriendshipsForUser(userId) {
+  const removed = Array.from(friendships.values()).filter(friendship =>
+    friendship.userAId === userId || friendship.userBId === userId
+  );
+  if (!removed.length) return [];
+
+  removed.forEach(friendship =>
+    friendships.delete(friendshipKey(friendship.userAId, friendship.userBId))
+  );
+  if (pool) return removed;
+
+  try {
+    await saveFriendships();
+  } catch (error) {
+    removed.forEach(friendship =>
+      friendships.set(friendshipKey(friendship.userAId, friendship.userBId), friendship)
+    );
+    throw error;
+  }
+  return removed;
 }
 
 async function deleteSession(token) {
@@ -273,6 +425,31 @@ function isAdminUser(user) {
   return Boolean(user && ADMIN_USERNAMES.has(user.username.toLowerCase()));
 }
 
+function getFriendshipStatus(userId, otherUserId) {
+  const friendship = friendships.get(friendshipKey(userId, otherUserId));
+  if (!friendship) return 'none';
+  if (friendship.status === 'accepted') return 'friends';
+  return friendship.requesterId === userId ? 'outgoing' : 'incoming';
+}
+
+function friendAccountSummary(user) {
+  return {
+    id: user.id,
+    displayName: user.displayName,
+    username: user.username,
+    rating: user.rating
+  };
+}
+
+function notifyFriendshipChanged(...userIds) {
+  const affectedUsers = new Set(userIds);
+  for (const connectedSocket of io.sockets.sockets.values()) {
+    if (affectedUsers.has(connectedSocket.data.userId)) {
+      connectedSocket.emit('friendRequestUpdate');
+    }
+  }
+}
+
 function publicUser(user) {
   return {
     displayName: user.displayName,
@@ -332,30 +509,217 @@ app.get('/api/me', (req, res) => {
   res.json({ user: user ? accountResponseUser(user) : null });
 });
 
-app.get('/api/admin/users', (req, res) => {
+app.get('/api/accounts', (req, res) => {
   const user = getUserFromCookie(req.headers.cookie || '');
-  if (!user) return res.status(401).json({ error: 'Sign in to access the admin panel.' });
-  if (!isAdminUser(user)) return res.status(403).json({ error: 'Admin access required.' });
+  if (!user) return res.status(401).json({ error: 'Sign in to view accounts.' });
 
-  const query = typeof req.query.search === 'string'
-    ? req.query.search.trim().replace(/^@/, '').toLowerCase()
-    : '';
-  if (!query || query.length > 20) {
-    return res.status(400).json({ error: 'Enter a username to search.' });
+  if (req.query.search !== undefined && typeof req.query.search !== 'string') {
+    return res.status(400).json({ error: 'Enter a valid username search.' });
+  }
+  const query = (req.query.search || '').trim().replace(/^@/, '').toLowerCase();
+  if (query.length > 20) return res.status(400).json({ error: 'Username search is too long.' });
+
+  if (req.query.page !== undefined && typeof req.query.page !== 'string') {
+    return res.status(400).json({ error: 'Enter a valid page number.' });
+  }
+  const requestedPage = req.query.page === undefined ? 1 : Number(req.query.page);
+  if (!Number.isInteger(requestedPage) || requestedPage < 1) {
+    return res.status(400).json({ error: 'Enter a valid page number.' });
   }
 
-  const results = Array.from(users.values())
-    .filter(candidate => candidate.username.toLowerCase().includes(query))
-    .slice(0, 25)
+  const matchingUsers = Array.from(users.values())
+    .filter(candidate => isAdminUser(user) || candidate.banned !== true)
+    .filter(candidate => candidate.username.toLowerCase().startsWith(query))
+    .sort((a, b) => a.username.localeCompare(b.username, undefined, { sensitivity: 'base' }));
+  const totalUsers = matchingUsers.length;
+  const totalPages = Math.max(1, Math.ceil(totalUsers / ADMIN_USERS_PAGE_SIZE));
+  const page = Math.min(requestedPage, totalPages);
+  const results = matchingUsers
+    .slice((page - 1) * ADMIN_USERS_PAGE_SIZE, page * ADMIN_USERS_PAGE_SIZE)
     .map(candidate => ({
-      id: candidate.id,
-      displayName: candidate.displayName,
-      username: candidate.username,
-      rating: candidate.rating,
-      banned: candidate.banned === true,
-      isAdmin: isAdminUser(candidate)
+      ...friendAccountSummary(candidate),
+      friendStatus: getFriendshipStatus(user.id, candidate.id),
+      ...(isAdminUser(user) ? {
+        banned: candidate.banned === true,
+        isAdmin: isAdminUser(candidate)
+      } : {})
     }));
-  res.json({ users: results });
+  res.json({ users: results, page, totalPages, totalUsers });
+});
+
+app.get('/api/friends', (req, res) => {
+  const user = getUserFromCookie(req.headers.cookie || '');
+  if (!user) return res.status(401).json({ error: 'Sign in to view friends.' });
+
+  const incomingRequests = [];
+  const sentRequests = [];
+  const acceptedFriends = [];
+  for (const friendship of friendships.values()) {
+    if (friendship.userAId !== user.id && friendship.userBId !== user.id) continue;
+    const otherUserId = friendship.userAId === user.id
+      ? friendship.userBId
+      : friendship.userAId;
+    const otherUser = users.get(otherUserId);
+    if (!otherUser) continue;
+    const summary = friendAccountSummary(otherUser);
+
+    if (friendship.status === 'accepted') {
+      acceptedFriends.push(summary);
+    } else if (friendship.requesterId === user.id) {
+      sentRequests.push(summary);
+    } else {
+      incomingRequests.push(summary);
+    }
+  }
+
+  const sortByUsername = (first, second) =>
+    first.username.localeCompare(second.username, undefined, { sensitivity: 'base' });
+  incomingRequests.sort(sortByUsername);
+  sentRequests.sort(sortByUsername);
+  acceptedFriends.sort(sortByUsername);
+  res.json({ incomingRequests, sentRequests, friends: acceptedFriends });
+});
+
+app.post('/api/friends/requests/bulk', async (req, res) => {
+  const user = getUserFromCookie(req.headers.cookie || '');
+  if (!user) return res.status(401).json({ error: 'Sign in to manage friend requests.' });
+
+  const action = req.body?.action;
+  if (action !== 'accept' && action !== 'decline') {
+    return res.status(400).json({ error: 'Choose whether to accept or decline requests.' });
+  }
+
+  const incomingRequests = Array.from(friendships.values()).filter(friendship =>
+    friendship.status === 'pending'
+    && friendship.requesterId !== user.id
+    && (friendship.userAId === user.id || friendship.userBId === user.id)
+  );
+  try {
+    if (action === 'accept') {
+      await updateFriendships(
+        incomingRequests.map(friendship => ({ ...friendship, status: 'accepted' }))
+      );
+    } else {
+      await updateFriendships([], incomingRequests);
+    }
+  } catch (error) {
+    console.error(`Could not ${action} all friend requests:`, error);
+    return res.status(500).json({ error: `Could not ${action} all friend requests. Please try again.` });
+  }
+
+  if (incomingRequests.length) {
+    notifyFriendshipChanged(
+      user.id,
+      ...incomingRequests.map(friendship =>
+        friendship.userAId === user.id ? friendship.userBId : friendship.userAId
+      )
+    );
+  }
+  res.json({ action, updated: incomingRequests.length });
+});
+
+app.post('/api/friends/:userId/request', async (req, res) => {
+  const user = getUserFromCookie(req.headers.cookie || '');
+  if (!user) return res.status(401).json({ error: 'Sign in to send friend requests.' });
+
+  const target = users.get(req.params.userId);
+  if (!target || target.banned === true) {
+    return res.status(404).json({ error: 'Account not found.' });
+  }
+  if (target.id === user.id) {
+    return res.status(400).json({ error: 'You cannot send a friend request to yourself.' });
+  }
+
+  const existing = friendships.get(friendshipKey(user.id, target.id));
+  if (existing) {
+    const message = existing.status === 'accepted'
+      ? 'You are already friends.'
+      : existing.requesterId === user.id
+        ? 'You already sent a friend request.'
+        : 'This player already sent you a request. Review it in Friends.';
+    return res.status(409).json({ error: message });
+  }
+
+  try {
+    await setFriendship(makeFriendship(user.id, target.id, user.id, 'pending'));
+  } catch (error) {
+    console.error('Could not send friend request:', error);
+    return res.status(500).json({ error: 'Could not send the friend request. Please try again.' });
+  }
+  notifyFriendshipChanged(user.id, target.id);
+  res.status(201).json({ status: 'outgoing' });
+});
+
+app.delete('/api/friends/:userId/request', async (req, res) => {
+  const user = getUserFromCookie(req.headers.cookie || '');
+  if (!user) return res.status(401).json({ error: 'Sign in to manage friend requests.' });
+
+  const friendship = friendships.get(friendshipKey(user.id, req.params.userId));
+  if (!friendship || friendship.status !== 'pending' || friendship.requesterId !== user.id) {
+    return res.status(409).json({ error: 'There is no outgoing friend request to cancel.' });
+  }
+  try {
+    await removeFriendship(friendship);
+  } catch (error) {
+    console.error('Could not cancel friend request:', error);
+    return res.status(500).json({ error: 'Could not cancel the friend request. Please try again.' });
+  }
+  notifyFriendshipChanged(friendship.userAId, friendship.userBId);
+  res.json({ status: 'none' });
+});
+
+app.post('/api/friends/:userId/accept', async (req, res) => {
+  const user = getUserFromCookie(req.headers.cookie || '');
+  if (!user) return res.status(401).json({ error: 'Sign in to manage friend requests.' });
+
+  const friendship = friendships.get(friendshipKey(user.id, req.params.userId));
+  if (!friendship || friendship.status !== 'pending' || friendship.requesterId === user.id) {
+    return res.status(409).json({ error: 'There is no incoming friend request to accept.' });
+  }
+  try {
+    await setFriendship({ ...friendship, status: 'accepted' });
+  } catch (error) {
+    console.error('Could not accept friend request:', error);
+    return res.status(500).json({ error: 'Could not accept the friend request. Please try again.' });
+  }
+  notifyFriendshipChanged(friendship.userAId, friendship.userBId);
+  res.json({ status: 'friends' });
+});
+
+app.post('/api/friends/:userId/decline', async (req, res) => {
+  const user = getUserFromCookie(req.headers.cookie || '');
+  if (!user) return res.status(401).json({ error: 'Sign in to manage friend requests.' });
+
+  const friendship = friendships.get(friendshipKey(user.id, req.params.userId));
+  if (!friendship || friendship.status !== 'pending' || friendship.requesterId === user.id) {
+    return res.status(409).json({ error: 'There is no incoming friend request to decline.' });
+  }
+  try {
+    await removeFriendship(friendship);
+  } catch (error) {
+    console.error('Could not decline friend request:', error);
+    return res.status(500).json({ error: 'Could not decline the friend request. Please try again.' });
+  }
+  notifyFriendshipChanged(friendship.userAId, friendship.userBId);
+  res.json({ status: 'none' });
+});
+
+app.delete('/api/friends/:userId', async (req, res) => {
+  const user = getUserFromCookie(req.headers.cookie || '');
+  if (!user) return res.status(401).json({ error: 'Sign in to manage friends.' });
+
+  const friendship = friendships.get(friendshipKey(user.id, req.params.userId));
+  if (!friendship || friendship.status !== 'accepted') {
+    return res.status(409).json({ error: 'You are not friends with this account.' });
+  }
+  try {
+    await removeFriendship(friendship);
+  } catch (error) {
+    console.error('Could not remove friend:', error);
+    return res.status(500).json({ error: 'Could not remove this friend. Please try again.' });
+  }
+  notifyFriendshipChanged(friendship.userAId, friendship.userBId);
+  res.json({ status: 'none' });
 });
 
 app.get('/api/admin/banned-users', (req, res) => {
@@ -646,18 +1010,30 @@ app.post('/api/account/delete', async (req, res) => {
 
   const userSessions = Array.from(sessions.entries())
     .filter(([, storedSession]) => storedSession.userId === user.id);
+  let removedFriendships = [];
   users.delete(user.id);
   userSessions.forEach(([sessionToken]) => sessions.delete(sessionToken));
 
+  let userDataSaved = false;
   try {
     if (pool) {
       await deleteUser(user.id);
+      removedFriendships = await removeFriendshipsForUser(user.id);
     } else {
       await saveUsers();
+      userDataSaved = true;
+      removedFriendships = await removeFriendshipsForUser(user.id);
     }
   } catch (error) {
     users.set(user.id, user);
     userSessions.forEach(([sessionToken, storedSession]) => sessions.set(sessionToken, storedSession));
+    if (!pool && userDataSaved) {
+      try {
+        await saveUsers();
+      } catch (rollbackError) {
+        console.error('Could not restore account data after deletion failed:', rollbackError);
+      }
+    }
     console.error('Could not delete account data:', error);
     return res.status(500).json({ error: 'Could not delete the account. Please try again.' });
   }
@@ -671,6 +1047,13 @@ app.post('/api/account/delete', async (req, res) => {
       console.error(warning, error);
     }
   }
+
+  removedFriendships.forEach(friendship => {
+    const otherUserId = friendship.userAId === user.id
+      ? friendship.userBId
+      : friendship.userAId;
+    notifyFriendshipChanged(otherUserId);
+  });
 
   for (const connectedSocket of io.sockets.sockets.values()) {
     if (connectedSocket.data.userId === user.id) {
