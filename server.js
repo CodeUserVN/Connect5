@@ -56,6 +56,37 @@ const MAX_GAME_TIME_MINUTES = 60;
 const DEFAULT_MOVE_TIME_SECONDS = 0;
 const MAX_MOVE_TIME_SECONDS = 20;
 const rooms = {};
+const roomInvitations = new Map();
+
+function getRoomInvitations(userId) {
+  return Array.from(roomInvitations.values())
+    .filter(invitation => invitation.recipientUserId === userId)
+    .map(({ id, roomCode, senderDisplayName, senderUsername }) => ({
+      id,
+      roomCode,
+      senderDisplayName,
+      senderUsername
+    }));
+}
+
+function notifyRoomInvitations(userId) {
+  const invitations = getRoomInvitations(userId);
+  for (const connectedSocket of io.sockets.sockets.values()) {
+    if (connectedSocket.data.userId === userId) {
+      connectedSocket.emit('invitationUpdate', invitations);
+    }
+  }
+}
+
+function removeRoomInvitations(predicate) {
+  const affectedUsers = new Set();
+  for (const [id, invitation] of roomInvitations) {
+    if (!predicate(invitation)) continue;
+    roomInvitations.delete(id);
+    affectedUsers.add(invitation.recipientUserId);
+  }
+  affectedUsers.forEach(notifyRoomInvitations);
+}
 
 function friendshipKey(firstUserId, secondUserId) {
   return [firstUserId, secondUserId].sort().join(':');
@@ -762,6 +793,9 @@ app.patch('/api/admin/users/:userId/ban', async (req, res) => {
   }
 
   if (banned) {
+    removeRoomInvitations(invitation =>
+      invitation.senderUserId === target.id || invitation.recipientUserId === target.id
+    );
     for (const connectedSocket of io.sockets.sockets.values()) {
       if (connectedSocket.data.userId !== target.id) continue;
       connectedSocket.data.userId = null;
@@ -1055,6 +1089,10 @@ app.post('/api/account/delete', async (req, res) => {
     notifyFriendshipChanged(otherUserId);
   });
 
+  removeRoomInvitations(invitation =>
+    invitation.senderUserId === user.id || invitation.recipientUserId === user.id
+  );
+
   for (const connectedSocket of io.sockets.sockets.values()) {
     if (connectedSocket.data.userId === user.id) {
       connectedSocket.data.userId = null;
@@ -1182,6 +1220,7 @@ async function finishGame(code, room, { winner, reason, winningCells, suppressRa
     ratingResults,
     ratingError
   });
+  removeRoomInvitations(invitation => invitation.roomCode === code);
   delete rooms[code];
 }
 
@@ -1276,9 +1315,9 @@ function emitRoomGameState(code, room) {
   });
 }
 
-function emitAdminCommand(code, player, command) {
+function emitAdminCommand(code, player, command, senderName) {
   io.to(code).emit('chatMessage', {
-    senderName: 'Admin',
+    senderName,
     senderSymbol: player?.symbol || null,
     message: command,
     timestamp: Date.now()
@@ -1287,6 +1326,63 @@ function emitAdminCommand(code, player, command) {
 
 io.on('connection', socket => {
   socket.data.userId = getUserFromCookie(socket.request.headers.cookie || '')?.id || null;
+
+  socket.emit('invitationList', getRoomInvitations(socket.data.userId));
+
+  socket.on('requestInvitations', () => {
+    if (!socket.data.userId) {
+      socket.emit('invitationList', []);
+      return;
+    }
+    socket.emit('invitationList', getRoomInvitations(socket.data.userId));
+  });
+
+  socket.on('inviteFriend', (payload, callback) => {
+    const respond = result => {
+      if (typeof callback === 'function') callback(result);
+    };
+    const inviter = socket.data.userId ? users.get(socket.data.userId) : null;
+    const friendId = typeof payload?.friendId === 'string' ? payload.friendId : '';
+    const roomCode = typeof payload?.roomCode === 'string' ? payload.roomCode.trim() : '';
+    const friend = users.get(friendId);
+    const room = rooms[roomCode];
+    const player = room?.players.find(candidate =>
+      candidate.id === socket.id && candidate.userId === inviter?.id
+    );
+
+    if (!inviter || !friend || friend.banned === true) {
+      respond({ ok: false, error: 'Could not find that friend.' });
+      return;
+    }
+    if (!roomCode || !socket.rooms.has(roomCode) || !player) {
+      respond({ ok: false, error: 'Join a room as a player before inviting a friend.' });
+      return;
+    }
+    if (getFriendshipStatus(inviter.id, friend.id) !== 'friends') {
+      respond({ ok: false, error: 'You can only invite accepted friends.' });
+      return;
+    }
+
+    const existing = Array.from(roomInvitations.values()).find(invitation =>
+      invitation.roomCode === roomCode
+      && invitation.senderSocketId === socket.id
+      && invitation.recipientUserId === friend.id
+    );
+    if (!existing) {
+      const id = crypto.randomBytes(12).toString('hex');
+      roomInvitations.set(id, {
+        id,
+        roomCode,
+        senderSocketId: socket.id,
+        senderUserId: inviter.id,
+        senderDisplayName: inviter.displayName,
+        senderUsername: inviter.username,
+        recipientUserId: friend.id
+      });
+      notifyRoomInvitations(friend.id);
+    }
+    respond({ ok: true });
+  });
 
   socket.on('profileUpdated', () => {
     const user = socket.data.userId ? users.get(socket.data.userId) : null;
@@ -1398,6 +1494,12 @@ io.on('connection', socket => {
       socket.emit('playerAssigned', { symbol: null, roomCode: code });
     }
 
+    if (user && r.players.some(player => player.id === socket.id)) {
+      removeRoomInvitations(invitation =>
+        invitation.roomCode === code && invitation.recipientUserId === user.id
+      );
+    }
+
     io.to(code).emit('gameState', {
       board: r.board,
       players: getPublicPlayers(r),
@@ -1446,7 +1548,7 @@ io.on('connection', socket => {
 
     const user = socket.data.userId ? users.get(socket.data.userId) : null;
     if (!isAdminUser(user)) return;
-    emitAdminCommand(roomCode, actor, command);
+    emitAdminCommand(roomCode, actor, command, user.displayName);
 
     const [name, ...args] = command.split(/\s+/);
     const commandName = name.toLowerCase();
@@ -1547,6 +1649,7 @@ io.on('connection', socket => {
       const requestedTarget = args[0].toLowerCase();
       if (requestedTarget === 'all') {
         clearTimer(room);
+        removeRoomInvitations(invitation => invitation.roomCode === roomCode);
         delete rooms[roomCode];
         const roomSockets = await io.in(roomCode).fetchSockets();
         roomSockets.forEach(roomSocket => {
@@ -1573,6 +1676,7 @@ io.on('connection', socket => {
         clearTimer(room);
         room.players = room.players.filter(player => player.id !== target.id);
         room.spectators = room.spectators.filter(id => id !== target.id);
+        removeRoomInvitations(invitation => invitation.roomCode === roomCode);
         delete rooms[roomCode];
       }
 
@@ -1635,11 +1739,16 @@ io.on('connection', socket => {
   });
 
   socket.on('cancelWait', code => {
+    if (typeof code !== 'string' || !code.trim()) return;
+    removeRoomInvitations(invitation =>
+      invitation.roomCode === code && invitation.senderSocketId === socket.id
+    );
     const r = rooms[code];
     if (!r) return;
     socket.leave(code);
     if (r.players.length < 2) {
       clearTimer(r);
+      removeRoomInvitations(invitation => invitation.roomCode === code);
       delete rooms[code];
     }
   });
@@ -1746,6 +1855,7 @@ io.on('connection', socket => {
   });
 
   socket.on('disconnect', () => {
+    removeRoomInvitations(invitation => invitation.senderSocketId === socket.id);
     for (const [code, r] of Object.entries(rooms)) {
       const pIdx = r.players.findIndex(p => p.id === socket.id);
       if (pIdx !== -1) {
@@ -1758,6 +1868,7 @@ io.on('connection', socket => {
           });
         } else {
           clearTimer(r);
+          removeRoomInvitations(invitation => invitation.roomCode === code);
           delete rooms[code];
         }
         break;
