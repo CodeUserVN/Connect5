@@ -119,6 +119,9 @@
     <button id="friendsToggleBtn" type="button" aria-label="Friends" aria-expanded="false" aria-controls="friendsPanel">
       Friends<span id="friendRequestBadge" class="friend-request-badge" aria-hidden="true" style="display:none;"></span>
     </button>
+    <button id="invitationToggleBtn" type="button" aria-label="Invitations" aria-expanded="false" aria-controls="invitationPanel">
+      Invitations<span id="invitationBadge" class="friend-request-badge" aria-hidden="true" style="display:none;"></span>
+    </button>
     <button id="bannedPlayersToggleBtn" type="button" aria-expanded="false" aria-controls="bannedPlayersPanel">Banned Accounts</button>
   </div>
   <section id="adminPanel" aria-label="Admin panel" style="display:none;">
@@ -151,6 +154,13 @@
     <div id="friendRequestResults" role="list"></div>
     <h3 class="friends-section-heading">Friends (<span id="friendCount">0</span>)</h3>
     <div id="friendResults" role="list"></div>
+  </section>
+  <section id="invitationPanel" aria-label="Room Invitations" style="display:none;">
+    <div class="admin-panel-heading">
+      <h2>Invitations</h2>
+      <button id="invitationCloseBtn" type="button" aria-label="Close invitations">×</button>
+    </div>
+    <div id="invitationResults" role="list"></div>
   </section>
   <section id="bannedPlayersPanel" aria-label="Banned Accounts" style="display:none;">
     <div class="admin-panel-heading">
