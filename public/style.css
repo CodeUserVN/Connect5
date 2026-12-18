@@ -380,6 +380,21 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 #friendsPanel #friendRequestResults button:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.08);
 }
+
+/* Apply the same neutral friend-action styling in the Account panel.
+   Keep the Sign Out confirmation button's danger styling unchanged. */
+#accountPanel button.accept-btn,
+#accountPanel button.danger-btn:not(#confirmSignoutBtn) {
+  color: #ffffff;
+  border: 1px solid #71717a;
+  background: transparent;
+  box-shadow: none;
+}
+
+#accountPanel button.accept-btn:hover:not(:disabled),
+#accountPanel button.danger-btn:not(#confirmSignoutBtn):hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+}
 .invite-btn {
   color: #0000ff;
   border-color: #0000ff;
