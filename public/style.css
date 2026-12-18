@@ -366,35 +366,6 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   color: #00ff00;
   border-color: #00ff00;
 }
-
-/* Friend action buttons match the neutral Cancel Request style. */
-#friendsPanel #friendResults button,
-#friendsPanel #friendRequestResults button {
-  color: #ffffff;
-  border: 1px solid #71717a;
-  background: transparent;
-  box-shadow: none;
-}
-
-#friendsPanel #friendResults button:hover:not(:disabled),
-#friendsPanel #friendRequestResults button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-/* Apply the same neutral friend-action styling in the Account panel.
-   Keep the Sign Out confirmation button's danger styling unchanged. */
-#accountPanel button.accept-btn,
-#accountPanel button.danger-btn:not(#confirmSignoutBtn) {
-  color: #ffffff;
-  border: 1px solid #71717a;
-  background: transparent;
-  box-shadow: none;
-}
-
-#accountPanel button.accept-btn:hover:not(:disabled),
-#accountPanel button.danger-btn:not(#confirmSignoutBtn):hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
-}
 .invite-btn {
   color: #0000ff;
   border-color: #0000ff;
@@ -599,4 +570,41 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
     left: 16px;
     top: 160px;
   }
+}
+
+/* Neutral friend-action buttons in the Friends panel and Accounts panel. */
+#friendsPanel #friendResults button.danger-btn,
+#friendsPanel #friendResults button.accept-btn,
+#friendsPanel #friendRequestResults button.danger-btn,
+#friendsPanel #friendRequestResults button.accept-btn,
+#adminPanel .admin-account-actions button.danger-btn,
+#adminPanel .admin-account-actions button.accept-btn {
+  color: #ffffff;
+  border: 1px solid #71717a;
+  background: transparent;
+  box-shadow: none;
+}
+
+#friendsPanel #friendResults button.danger-btn:hover:not(:disabled),
+#friendsPanel #friendResults button.accept-btn:hover:not(:disabled),
+#friendsPanel #friendRequestResults button.danger-btn:hover:not(:disabled),
+#friendsPanel #friendRequestResults button.accept-btn:hover:not(:disabled),
+#adminPanel .admin-account-actions button.danger-btn:hover:not(:disabled),
+#adminPanel .admin-account-actions button.accept-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+
+
+/* Admin Accounts: neutral styling for every friend-action button.
+   Do not depend on accept-btn/danger-btn classes, which may vary by render path. */
+#adminPanel .admin-account-actions button {
+  color: #ffffff;
+  border: 1px solid #71717a;
+  background: transparent;
+  box-shadow: none;
+}
+
+#adminPanel .admin-account-actions button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
 }
